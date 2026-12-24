@@ -6,8 +6,7 @@ export const LOOKS = {
   couleur: {noir: 'black', blanc: 'white', gris: 'grey', 'bleu marine': 'navy blue', bleu: 'light blue', vert: 'green',
     kaki: 'olive khaki green', marron: 'brown', beige: 'beige cream', rouge: 'red', bordeaux: 'burgundy', rose: 'pink',
     violet: 'purple', jaune: 'yellow', orange: 'orange', multicolore: 'multicolor'},
-  motif: {uni: 'plain solid without any print', logo: 'small logo', imprimé: 'large graphic print', rayures: 'striped',
-    carreaux: 'checked plaid', camouflage: 'camouflage', 'motif all-over': 'all-over pattern'},
+  // Le motif (uni, logo, imprimé) a été essayé : trop d'erreurs sur les pièces unies.
 };
 export const prompt = text => `a photo of a ${text} garment`;
 

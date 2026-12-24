@@ -12,7 +12,7 @@ const STOPWORDS = new Set(['the', 'and', 'in', 'with', 'a', 'of', 'for', 'by', '
 export function features(p) {
   const f = {biais: 1, ['cat:' + p.category]: 1, ['site:' + p.source]: 0.3};
   if (p.brand) f['marque:' + p.brand] = 1;
-  for (const l of p.look || []) f['look:' + l] = 0.7;
+  for (const l of p.look?.slice(0, 1) || []) f['look:' + l] = 0.7;
   const words = [...new Set(p.title.toLowerCase().match(/\p{L}+/gu) || [])].filter(w => !STOPWORDS.has(w));
   for (const w of words) f['mot:' + w] = 0.7 / Math.sqrt(words.length);
   f.prix = Math.log10(Math.max(p.price, 1)) - 2;

@@ -247,7 +247,7 @@ function verdict(p) {
 }
 const wordsOf = q => fold(q).split(/\s+/).filter(Boolean);
 function finds(p, words) {
-  const text = fold(`${p.brand} ${p.title} ${p.category} ${p.source} ${(p.look || []).join(' ')}`);
+  const text = fold(`${p.brand} ${p.title} ${p.category} ${p.source} ${p.look?.[0] || ''}`);
   return words.every(w => text.includes(w));
 }
 const followed = f => { const words = wordsOf(f.q); return catalog.filter(p => matches(p) && (!f.cat || p.category === f.cat) && finds(p, words)); };
@@ -336,7 +336,7 @@ function openProduct(p) {
       el('ul', {}, p.sizes.length > 0 && row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
         row('Tu économises', money(p.old_price - p.price)),
         p.hist?.length > 1 && row('Évolution du prix', p.hist.slice(-3).map(([d, x]) => ` le ${new Date(d).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'})}`).join(', puis ')),
-        p.look?.length && row('Vu sur la photo', p.look.join(', ')),
+        p.look?.length && row('Couleur, vue sur la photo', p.look[0]),
         row('Vendu par', p.source + (site?.from ? ` (${site.from})` : ''))),
       site?.from && el('p', {class: 'note'}, p.price <= 150 ? 'Hors Union européenne : compte un droit de douane de 3 € par type d\'article, plus de petits frais de traitement. Certaines boutiques les incluent déjà.'
         : 'Hors Union européenne : au-dessus de 150 €, des droits de douane s\'ajoutent. Vérifie au paiement si la boutique les inclut.'),
