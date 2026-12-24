@@ -1,0 +1,45 @@
+# Chaque matin : collecte les soldes, puis publie l'app sur GitHub Pages.
+name: Soldes du jour
+on:
+  schedule:
+    - cron: "17 5 * * *"   # 5 h 17 UTC, soit 6 h 17 à Paris en hiver
+  workflow_dispatch:        # bouton « Run workflow » pour lancer à la main
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: soldes
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest
+      - run: python collect.py
+      # Garde l'historique des prix d'un jour sur l'autre.
+      - name: Enregistrer les données
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/products.json
+          git diff --cached --quiet || (git commit -m "Soldes du $(date +%F)" && git push)
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v4
