@@ -1,0 +1,3 @@
+{"name": "Démarque", "short_name": "Démarque", "start_url": "./", "display": "standalone",
+ "background_color": "#e9e6df", "theme_color": "#e9e6df",
+ "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
