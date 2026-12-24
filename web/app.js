@@ -599,7 +599,7 @@ async function update() {
     await store.set('live', live).catch(() => {});
     applyLive(live);
     const good = catalog.filter(p => matches(p) && !swipes.has(p.id));
-    const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => before.get(p.id) > p.price).length;
+    const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => p.price < before.get(p.id) * .97).length;
     const hits = newlyReached();
     queue = []; refreshView();
     toast((stopped ? 'Arrêté. ' : 'À jour. ') + (fresh || cheaper
