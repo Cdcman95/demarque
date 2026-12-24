@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e9e6df">
+<title>Démarque</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+:root { --paper:#e9e6df; --card:#fff; --ink:#191816; --soft:#69655d; --tag:#d8321f; --yes:#17694a; --line:#cbc6bb; }
+* { box-sizing:border-box; margin:0; }
+[hidden] { display:none !important; }
+html, body { height:100%; overflow:hidden; overscroll-behavior:none; }
+body { background:var(--paper); color:var(--ink); font:16px/1.35 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+button, input { font:inherit; color:inherit; }
+button { cursor:pointer; background:none; border:0; }
+:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+#app { height:100dvh; max-width:480px; margin:auto; display:flex; flex-direction:column;
+  padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 10px); }
+nav { display:flex; align-items:center; gap:4px; padding:10px 0; }
+nav button { min-height:44px; padding:0 9px; white-space:nowrap; color:var(--soft); }
+nav button[aria-current=page] { color:var(--ink); font-weight:700; box-shadow:inset 0 -2px var(--ink); }
+#status { margin-left:auto; font-size:13px; color:var(--soft); text-align:right; }
+main { flex:1; min-height:0; display:flex; flex-direction:column; }
+#deck { position:relative; flex:1; min-height:0; }
+.card { position:absolute; inset:0; background:var(--card); border-radius:14px; overflow:hidden; display:flex; flex-direction:column;
+  touch-action:none; user-select:none; cursor:grab; box-shadow:0 1px 3px #0002; }
+.card.fly { transition:transform .28s ease-in, opacity .28s; }
+.card.back { transition:transform .22s ease-out; }
+.card img { flex:1; min-height:0; width:100%; object-fit:contain; pointer-events:none; }
+.info { padding:12px 16px 16px; border-top:1px solid var(--line); }
+.brand { font-weight:700; font-size:19px; }
+.title { color:var(--soft); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.price { display:flex; align-items:baseline; gap:10px; margin-top:8px; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+.price s { font-size:16px; font-weight:400; color:var(--soft); }
+.meta { font-size:13px; color:var(--soft); margin-top:4px; }
+.off { position:absolute; top:14px; left:0; background:var(--tag); color:#fff; font-weight:800; font-size:27px; letter-spacing:-.02em; padding:5px 14px 5px 12px; border-radius:0 6px 6px 0; }
+.why { position:absolute; top:18px; right:14px; background:var(--ink); color:#fff; font-size:13px; padding:4px 10px; border-radius:99px; }
+.stamp { position:absolute; top:38%; left:50%; translate:-50% -50%; rotate:-8deg; font-size:34px; font-weight:800; padding:4px 16px; border:4px solid; border-radius:8px; background:#fffd; opacity:0; white-space:nowrap; }
+.stamp.like { color:var(--yes); } .stamp.nope { color:var(--tag); } .stamp.super { color:var(--ink); }
+#actions { display:flex; justify-content:center; align-items:center; gap:14px; padding-top:12px; }
+#actions button { height:58px; width:58px; border-radius:50%; background:var(--card); font-size:25px; box-shadow:0 1px 3px #0002; }
+#actions button:active { scale:.93; }
+#actions .small { height:46px; width:46px; font-size:19px; }
+#actions .no { color:var(--tag); } #actions .yes { color:var(--yes); }
+.empty { margin:auto; text-align:center; padding:24px; max-width:32ch; }
+.empty h2 { font-size:22px; margin-bottom:8px; } .empty p { color:var(--soft); }
+.scroll { overflow:auto; flex:1; padding-bottom:20px; }
+#tastes { padding:4px 0 14px; color:var(--soft); }
+#grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+#grid a { background:var(--card); border-radius:10px; overflow:hidden; color:inherit; text-decoration:none; }
+#grid img { width:100%; aspect-ratio:4/5; object-fit:contain; display:block; }
+#grid div { padding:8px 10px 10px; font-size:14px; }
+#grid b { display:block; }
+form { display:grid; gap:24px; padding-top:12px; }
+fieldset { border:0; padding:0; } legend, form label.l { font-weight:700; display:block; margin-bottom:8px; }
+.sizes { display:flex; flex-wrap:wrap; gap:8px; }
+.sizes label { position:relative; } .sizes input { position:absolute; opacity:0; inset:0; }
+.sizes span { display:grid; place-items:center; min-width:50px; height:46px; padding:0 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+.sizes input:checked + span { background:var(--ink); color:#fff; } .sizes input:focus-visible + span { outline:3px solid var(--ink); outline-offset:2px; }
+input[type=range] { width:100%; accent-color:var(--tag); }
+input[type=number] { width:100%; height:48px; padding:0 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+.save { height:52px; background:var(--ink); color:#fff; border-radius:8px; font-weight:700; }
+.backup { display:flex; gap:20px; color:var(--soft); text-decoration:underline; }
+.backup button, .backup label { min-height:44px; display:flex; align-items:center; padding:0; text-decoration:underline; cursor:pointer; position:relative; }
+.backup input { position:absolute; inset:0; opacity:0; width:100%; }
+.backup label:focus-within { outline:3px solid var(--ink); }
+@media (prefers-reduced-motion:reduce) { .card.fly, .card.back { transition:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <nav>
+    <button data-tab="swipe" aria-current="page">Du jour</button>
+    <button data-tab="likes">Mes likes</button>
+    <button data-tab="settings">Réglages</button>
+    <span id="status" role="status"></span>
+  </nav>
+  <main id="swipe">
+    <div id="deck"></div>
+    <div id="actions">
+      <button class="small" id="undo" aria-label="Annuler le dernier swipe">↶</button>
+      <button class="no" data-act="nope" aria-label="Je n'aime pas">✕</button>
+      <button class="small" data-act="super" aria-label="Coup de cœur">★</button>
+      <button class="yes" data-act="like" aria-label="J'aime">♥</button>
+      <button class="small" id="open" aria-label="Voir sur le site">↗</button>
+    </div>
+  </main>
+  <main id="likes" hidden><div class="scroll"><p id="tastes"></p><div id="grid"></div></div></main>
+  <main id="settings" hidden><div class="scroll"><form id="form">
+    <fieldset><legend>Mes tailles</legend><div class="sizes" id="sizes"></div></fieldset>
+    <div><label class="l" for="mini">Réduction minimum : <output id="miniOut"></output></label>
+      <input type="range" id="mini" min="30" max="90" step="5"></div>
+    <div><label class="l" for="maxi">Prix maximum</label>
+      <input type="number" id="maxi" min="1" inputmode="numeric" placeholder="Sans limite"></div>
+    <button class="save">Enregistrer</button>
+    <div class="backup"><button type="button" id="export">Sauvegarder mes goûts</button>
+      <label>Restaurer<input type="file" id="import" accept="application/json"></label></div>
+  </form></div></main>
+</div>
+<script type="module">
+import {MIN_SWIPES, train, rank, topTastes} from './taste.js';
+const $ = s => document.querySelector(s);
+let queue = [], last = null, state = {}, catalog = null;
+
+// Réglages et swipes restent sur cet appareil. swipes : {id: {action, at, product}}
+const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const write = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const settings = () => ({sizes: ['M', 'L'], min_discount: 50, max_price: null, ...read('settings', {})});
+const swipes = () => read('swipes', {});
+const model = () => train(Object.values(swipes()));
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const money = n => new Intl.NumberFormat('fr-FR', {style:'currency', currency:'EUR', maximumFractionDigits:n % 1 ? 2 : 0}).format(n);
+const safe = u => /^https:\/\//.test(u) ? u : '#';
+
+async function load() {
+  try {
+    if (!catalog) {
+      const r = await fetch('products.json', {cache: 'no-cache'});
+      if (!r.ok) throw Error();
+      catalog = (await r.json()).products;
+    }
+  } catch { $('#status').textContent = 'Articles injoignables'; return; }
+  const s = settings(), seen = swipes(), w = model();
+  const items = catalog.filter(p => !(p.id in seen) && p.discount >= s.min_discount
+    && (!s.max_price || p.price <= s.max_price) && (!s.sizes.length || p.sizes.some(z => s.sizes.includes(z))));
+  state = {remaining: items.length, swipes: Object.keys(seen).length, learning: !w};
+  queue = rank(items, w).slice(0, 30);
+  draw();
+}
+function draw() {
+  const deck = $('#deck');
+  deck.replaceChildren();
+  $('#status').textContent = state.learning
+    ? `Appris : ${Math.min(state.swipes, MIN_SWIPES)}/${MIN_SWIPES}`
+    : `${state.remaining} à voir`;
+  if (!queue.length) {
+    const e = el('div', 'empty');
+    e.append(el('h2', '', 'Tu as tout vu'), el('p', '', 'Reviens après la prochaine collecte, ou élargis tes critères dans Réglages.'));
+    deck.append(e);
+    return;
+  }
+  queue.slice(0, 2).reverse().forEach((p, i, a) => deck.append(card(p, i === a.length - 1)));
+}
+function card(p, top) {
+  const c = el('article', 'card');
+  const img = el('img'); img.src = safe(p.image); img.alt = p.title; img.draggable = false;
+  const info = el('div', 'info'), price = el('div', 'price');
+  price.append(el('span', '', money(p.price)), el('s', '', money(p.old_price)));
+  info.append(el('div', 'brand', p.brand || p.source), el('div', 'title', p.title), price,
+    el('div', 'meta', `En stock : ${p.sizes.join(', ')} · ${p.source}`));
+  c.append(img, el('div', 'off', `-${Math.floor(p.discount)} %`), info);
+  if (p.discovery) c.append(el('div', 'why', 'Découverte'));
+  else if (p.match != null) c.append(el('div', 'why', `${p.match} % ton style`));
+  for (const [k, t] of [['like', "J'aime"], ['nope', 'Non'], ['super', 'Coup de cœur']]) c.append(el('div', 'stamp ' + k, t));
+  if (top) { c.id = 'top'; drag(c, p); }
+  return c;
+}
+function drag(c, p) {
+  let x0, y0, dx = 0, dy = 0, on = false;
+  const choice = () => dy < -90 && -dy > Math.abs(dx) ? 'super' : dx > 90 ? 'like' : dx < -90 ? 'nope' : null;
+  c.onpointerdown = e => { on = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; c.setPointerCapture(e.pointerId); c.classList.remove('back'); };
+  c.onpointermove = e => {
+    if (!on) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    c.style.transform = `translate(${dx}px,${Math.min(dy, 40)}px) rotate(${dx / 22}deg)`;
+    const pick = choice();
+    c.querySelectorAll('.stamp').forEach(s => s.style.opacity = s.classList.contains(pick) ? 1 : 0);
+  };
+  c.onpointerup = () => {
+    if (!on) return;
+    on = false;
+    const pick = choice();
+    if (pick) return swipe(pick);
+    if (Math.hypot(dx, dy) < 6) return openSite();
+    c.classList.add('back'); c.style.transform = '';
+  };
+  c.onpointercancel = () => { on = false; c.classList.add('back'); c.style.transform = ''; };
+}
+function openSite() { if (queue[0]) window.open(safe(queue[0].url), '_blank', 'noopener'); }
+function swipe(action) {
+  const c = $('#top');
+  if (!queue.length || !c) return;
+  const p = queue.shift();
+  last = p;
+  c.removeAttribute('id'); c.classList.add('fly');
+  c.style.transform = {like:'translateX(130%) rotate(18deg)', nope:'translateX(-130%) rotate(-18deg)', super:'translateY(-130%)'}[action];
+  c.style.opacity = 0;
+  state.swipes++; state.remaining--;
+  const {id, source, url, title, brand, category, image, price, old_price, discount} = p;
+  write('swipes', {...swipes(), [id]: {action, at: Date.now(),
+    product: {id, source, url, title, brand, category, image, price, old_price, discount}}});
+  // On redemande le fil régulièrement pour que le classement suive les derniers swipes.
+  const refresh = !queue.length || state.swipes % 5 === 0;
+  setTimeout(() => refresh ? load() : draw(), 240);
+}
+function undo() {
+  if (!last) return;
+  const p = last, all = swipes(); last = null;
+  delete all[p.id];
+  write('swipes', all);
+  queue.unshift(p); state.swipes--; state.remaining++;
+  draw();
+}
+function showLikes() {
+  const items = Object.values(swipes()).filter(s => s.action !== 'nope').sort((a, b) => b.at - a.at)
+    .map(s => ({...s.product, action: s.action}));
+  const tastes = topTastes(model());
+  $('#tastes').textContent = !items.length ? 'Tes likes apparaîtront ici.'
+    : tastes.length ? `Tu sembles aimer : ${tastes.join(', ')}.` : '';
+  $('#grid').replaceChildren(...items.map(p => {
+    const a = el('a'); a.href = safe(p.url); a.target = '_blank'; a.rel = 'noopener';
+    const img = el('img'); img.src = safe(p.image); img.alt = p.title; img.loading = 'lazy';
+    const d = el('div');
+    d.append(el('b', '', (p.action === 'super' ? '★ ' : '') + (p.brand || p.title)), el('span', '', `${money(p.price)} (-${Math.floor(p.discount)} %)`));
+    a.append(img, d);
+    return a;
+  }));
+}
+function showSettings() {
+  const s = settings();
+  $('#sizes').replaceChildren(...['XS', 'S', 'M', 'L', 'XL', 'XXL'].map(z => {
+    const l = el('label'), i = el('input'); i.type = 'checkbox'; i.value = z; i.checked = s.sizes.includes(z);
+    l.append(i, el('span', '', z)); return l;
+  }));
+  $('#mini').value = s.min_discount; $('#miniOut').textContent = s.min_discount + ' %'; $('#maxi').value = s.max_price ?? '';
+}
+function tab(name) {
+  for (const t of ['swipe', 'likes', 'settings']) $('#' + t).hidden = t !== name;
+  document.querySelectorAll('nav button').forEach(b => b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  ({swipe: load, likes: showLikes, settings: showSettings})[name]();
+}
+// Sauvegarde : pour changer de téléphone sans perdre ses goûts.
+$('#export').onclick = () => {
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({settings: settings(), swipes: swipes()})], {type: 'application/json'}));
+  a.download = 'demarque-sauvegarde.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#import').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    const valid = Object.values(data.swipes).every(s => ['like', 'nope', 'super'].includes(s.action)
+      && typeof s.product.title === 'string' && Array.isArray(data.settings.sizes));
+    if (!valid) throw Error();
+    write('settings', data.settings);
+    write('swipes', {...swipes(), ...data.swipes});
+    tab('swipe');
+  } catch { $('#status').textContent = 'Fichier illisible'; }
+  e.target.value = '';
+};
+navigator.storage?.persist?.();
+$('#mini').oninput = e => $('#miniOut').textContent = e.target.value + ' %';
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  write('settings', {sizes: [...document.querySelectorAll('#sizes input:checked')].map(i => i.value),
+    min_discount: +$('#mini').value, max_price: +$('#maxi').value || null});
+  last = null; tab('swipe');
+};
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
+document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => swipe(b.dataset.act));
+$('#undo').onclick = undo; $('#open').onclick = openSite;
+addEventListener('keydown', e => {
+  if ($('#swipe').hidden) return;
+  const a = {ArrowRight:'like', ArrowLeft:'nope', ArrowUp:'super'}[e.key];
+  if (a) { e.preventDefault(); swipe(a); }
+});
+load();
+</script>
+</body>
+</html>
