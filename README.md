@@ -6,7 +6,7 @@ Les grosses promos mode homme, à swiper, triées selon tes goûts.
 
 ## Comment ça marche
 
-- `robot/` tourne sur GitHub Actions deux fois par jour. Il interroge le catalogue officiel de 82 boutiques, analyse les photos nouvelles avec un réseau de neurones spécialisé mode ([Marqo-FashionSigLIP](https://huggingface.co/Marqo/marqo-fashionSigLIP), Apache 2.0) et publie l'app.
+- `robot/` tourne sur GitHub Actions deux fois par jour. Il interroge le catalogue officiel de 124 boutiques, analyse les photos nouvelles avec un réseau de neurones spécialisé mode ([Marqo-FashionSigLIP](https://huggingface.co/Marqo/marqo-fashionSigLIP), Apache 2.0) et publie l'app.
 - `web/` est l'app : de simples fichiers, sans serveur ni base de données. Les swipes, les réglages et le modèle de goût restent sur l'appareil.
 - Le bouton de mise à jour interroge les boutiques directement depuis le téléphone, sans passer par le robot.
 
