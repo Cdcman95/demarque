@@ -24,6 +24,38 @@ export function dealScore(marks, p) {
   return Math.max(0, Math.min(1, .5 * discount + .5 * Math.max(0, below) + (p.drop ? .08 : 0) - (below < 0 ? -below * .2 : 0)));
 }
 
+export const money = n => new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 ? 2 : 0}).format(n);
+const daysBetween = (a, b) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5));
+
+// Prix relevés, du premier jour de suivi à aujourd'hui : [[date, prix], …].
+export function priceLine(p, today) {
+  const line = p.hist?.length ? p.hist.map(x => [...x]) : [[p.since || today, p.price]];
+  if (line[line.length - 1][0] < today) line.push([today, p.price]);
+  else line[line.length - 1][1] = p.price;
+  return line;
+}
+
+// Acheter ou attendre ? kind : buy, wait ou ok. other : le même article, moins cher ailleurs.
+export function advise(p, {marks, today, other = null}) {
+  const u = usual(marks, p), gap = u ? Math.round(100 * (1 - p.price / u)) : 0, days = daysBetween(p.since || today, today);
+  const around = u && `en promo, ${p.brand} se vend autour de ${money(Math.round(u))} dans cette catégorie`;
+  const say = (kind, title, short, why) => ({kind, title, short, why, days, usual: u});
+  if (inflated(p)) return say('wait', 'Méfie-toi de la remise', 'Prix barré gonflé', `Le prix barré était de ${money(p.ref)} au début du suivi, il est passé à ${money(p.old_price)}.`);
+  if (other) return say('wait', 'Moins cher ailleurs', 'Moins cher ailleurs', `Ce qui semble être le même article est à ${money(other.price)} chez ${other.source}.`);
+  if (p.low < p.price * .97) return say('wait', 'Attends un peu', 'Déjà vu moins cher', `On l'a déjà vu à ${money(p.low)}, soit ${money(Math.round(p.price - p.low))} de moins.`);
+  if (gap <= -25) return say('wait', 'Attends une baisse', 'Plutôt cher', `C'est plutôt cher : ${around}.`);
+  if (p.drop) return say('buy', 'C\'est le bon moment', 'Prix en baisse', `Il vient de passer de ${money(p.drop)} à ${money(p.price)}, son prix le plus bas depuis qu'on le suit.`);
+  if (gap >= 15) return say('buy', gap >= 30 ? 'Achète maintenant' : 'Bon prix', `${gap} % sous le prix habituel`, `${gap} % sous le prix habituel : ${around}.`);
+  if (days >= 30 && !p.hist) return say('ok', 'Rien ne presse', '', `Le prix n'a pas bougé depuis ${days} jours.`);
+  return say('ok', 'Prix correct', '', u ? `Dans la moyenne : ${around}.` : 'Pas assez d\'articles comparables pour dire si c\'est une affaire.');
+}
+
+// Prix d'alerte conseillé : sous le prix du jour et le plus bas connu, arrondi à 5 €.
+export function suggestTarget(p) {
+  const x = Math.min(p.price * .85, (p.low ?? p.price) * .97);
+  return x >= 20 ? Math.floor(x / 5) * 5 : Math.max(1, Math.floor(x));
+}
+
 // Sélection courte : les meilleures affaires, deux par marque et quatre par catégorie au plus.
 export function topDeals(products, marks, taste = () => .5, limit = 20) {
   const scored = products.filter(p => !inflated(p)).map(p => [dealScore(marks, p) * .6 + taste(p) * .4, p]).sort((a, b) => b[0] - a[0]);

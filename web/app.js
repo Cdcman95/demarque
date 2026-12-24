@@ -1,5 +1,5 @@
 import {CATEGORIES, LETTER_SIZES, collectAll, details, finish, memory, normalizeSize} from './catalog.js';
-import {benchmarks, inflated, lookalikes, topDeals, usual} from './deals.js';
+import {advise, benchmarks, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
 import {SITE, SITES} from './sites.js';
 import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
 import * as store from './store.js';
@@ -15,6 +15,7 @@ let settings = DEFAULTS, swipes = new Map(), model = null;         // ce que l'a
 let queue = [], history = [], remaining = 0, since = 0;            // pile en cours
 let updating = null;
 let marks = new Map();                                             // prix habituels par marque et catégorie
+let alerts = {};                                                   // prix d'alerte : id → {target, at, product, told}
 let follows = [];                                                  // recherches suivies : {q, cat, seen: [ids]}
 
 /* Outils */
@@ -29,7 +30,6 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 const icon = act => { const s = $(`[data-act=${act}] svg, #icon-${act}`).cloneNode(true); s.removeAttribute('id'); s.removeAttribute('hidden'); return s; };
-const money = n => new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 ? 2 : 0}).format(n);
 const count = n => n.toLocaleString('fr-FR');
 const plural = (n, one, many) => `${count(n)} ${n > 1 ? many : one}`;
 const safe = u => /^https:\/\//.test(u) ? u : '#';
@@ -189,12 +189,13 @@ function draw() {
   if (queue[2]) new Image().src = photo(queue[2], 900).firstChild.src;
 }
 function card(p) {
+  const a = advice(p);
   const c = el('article', {class: 'card', 'data-id': p.id}, photo(p, 900),
     el('div', {class: 'text'}, p.brand ? el('div', {class: 'brandLine'}, el('a', {class: 'big', href: hash(p.brand), draggable: 'false', 'aria-label': `Voir tout ${p.brand}`}, p.brand),
         el('button', {class: 'mute', 'aria-label': `Masquer ${p.brand}`, title: `Masquer ${p.brand}`, onclick: () => hideBrand(p.brand)}, icon('hide')))
       : el('div', {class: 'big'}, p.source), el('div', {class: 'name'}, p.title), price(p),
       el('div', {class: 'where'}, `${[...p.sizes].sort(bySize).join(' · ')}  chez ${p.source}`)),
-    p.drop ? el('div', {class: 'tag new'}, 'Prix en baisse') : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
+    a.kind !== 'ok' ? el('div', {class: 'tag is-' + a.kind}, a.short.includes('habituel') ? a.title : a.short) : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
     p.discovery ? el('div', {class: 'tag right'}, 'Découverte') : p.match != null && el('div', {class: 'tag right'}, `${p.match} % ton style`),
     ...['like', 'nope', 'super'].map(k => el('div', {class: 'stamp ' + k}, el('span', {}, icon(k)))));
   drag(c, p);
@@ -276,16 +277,93 @@ function tile(p, state, gone) {
 }
 function showTop() {
   const items = topDeals(catalog.filter(p => matches(p) && swipes.get(p.id)?.action !== 'nope'), marks, model ? p => score(model, p) : undefined);
-  $('#topGrid').replaceChildren(...items.map(p => tile(p, verdict(p)?.short)));
+  $('#topGrid').replaceChildren(...items.map(p => tile(p, advice(p).short)));
   if (!items.length) $('#topGrid').append(el('p', {class: 'note'}, 'Aucune affaire avec tes filtres du moment.'));
 }
-// Avis sur le prix, fondé sur nos relevés et non sur le prix barré.
-function verdict(p) {
-  if (inflated(p)) return {short: 'Prix barré gonflé', long: `Méfiance : le prix barré était à ${money(p.ref)} quand on a commencé à suivre cet article.`, bad: true};
-  const u = usual(marks, p), gap = u && Math.round(100 * (1 - p.price / u));
-  if (gap >= 15) return {short: `${gap} % sous le prix habituel`, long: `Très bon prix : en promo, ${p.brand} se vend d'habitude autour de ${money(Math.round(u))} dans cette catégorie.`};
-  if (gap <= -25) return {long: `Plutôt cher : en promo, ${p.brand} se trouve d'habitude autour de ${money(Math.round(u))} dans cette catégorie.`};
-  return u ? {long: `Prix normal pour ${p.brand} en promo, autour de ${money(Math.round(u))}.`} : null;
+// Le même article, nettement moins cher ailleurs, dans une de tes tailles et sans douane en plus.
+const fits = p => !settings.sizes.length || p.sizes.some(z => settings.sizes.includes(z));
+const cheaper = (p, same) => same.filter(q => q.price < p.price * .95 && fits(q) && (!SITE.get(q.source)?.from || SITE.get(p.source)?.from)).sort((a, b) => a.price - b.price)[0];
+const advice = (p, same = p.brand ? lookalikes(p, catalog.filter(q => q.brand === p.brand)).same : []) => advise(p, {marks, today: localDate(), other: cheaper(p, same)});
+
+/* Courbe de prix : une marche par changement, et le prix habituel en repère */
+const day = d => new Date(d + 'T12:00').toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'});
+function svg(tag, props, ...children) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  e.append(...children);
+  return e;
+}
+function priceChart(p, u) {
+  const line = priceLine(p, localDate()), W = Math.min(innerWidth, 560) - 88, H = 132, top = 26, bottom = H - 24;
+  const prices = line.map(x => x[1]), all = u ? [...prices, u] : prices, max = Math.max(...all), min = Math.min(...all), span = max - min || max * .2 || 1;
+  const t0 = Date.parse(line[0][0]), t1 = Date.parse(line[line.length - 1][0]), alone = t0 === t1, end = W - 8;
+  const x = d => alone ? end : 8 + (end - 8) * (Date.parse(d) - t0) / (t1 - t0), y = v => max === min ? (top + bottom) / 2 : bottom - 6 - (bottom - top - 6) * (v - min) / span;
+  const last = line[line.length - 1], text = (px, py, anchor, s, cls = '') => svg('text', {x: px, y: py, 'text-anchor': anchor, class: cls}, s);
+  const out = el('p', {class: 'read', 'aria-hidden': 'true'});
+  const read = ([d, v]) => out.replaceChildren(el('b', {}, money(v)), ` ${d === localDate() ? 'aujourd\'hui' : 'le ' + day(d)}`);
+  const chart = svg('svg', {viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': `Prix relevés : ${line.map(([d, v]) => `${money(v)} le ${day(d)}`).join(', ')}.${u ? ` Prix habituel : ${money(Math.round(u))}.` : ''}`});
+  if (u) {
+    // L'étiquette du repère passe dessous s'il est tout en haut, dessus sinon.
+    chart.append(svg('line', {x1: 0, x2: W, y1: y(u), y2: y(u), class: 'usual'}), text(0, y(u) - 7, 'start', `Prix habituel ${money(Math.round(u))}`));
+  }
+  if (!alone) chart.append(svg('path', {class: 'line', d: line.map(([d, v], i) => i ? `H${x(d)}V${y(v)}` : `M${x(d)} ${y(v)}`).join('')}), text(8, H - 4, 'start', day(line[0][0])));
+  const cursor = svg('line', {y1: top - 8, y2: bottom, class: 'cursor', visibility: 'hidden'}), dot = svg('circle', {r: 5, cx: x(last[0]), cy: y(last[1]), class: 'dot'});
+  chart.append(cursor, dot, text(end, H - 4, 'end', 'Aujourd\'hui'));
+  read(last);
+  const home = () => { cursor.setAttribute('visibility', 'hidden'); dot.setAttribute('cx', x(last[0])); dot.setAttribute('cy', y(last[1])); read(last); };
+  // Glisser sur la courbe donne le prix du jour touché.
+  chart.onpointermove = chart.onpointerdown = e => {
+    if (alone) return;
+    const r = chart.getBoundingClientRect(), px = Math.max(8, Math.min(end, (e.clientX - r.left) * W / r.width));
+    const date = new Date(t0 + (px - 8) / (end - 8) * (t1 - t0)).toISOString().slice(0, 10), v = line.filter(([d]) => d <= date).pop()[1];
+    cursor.setAttribute('visibility', 'visible'); cursor.setAttribute('x1', px); cursor.setAttribute('x2', px);
+    dot.setAttribute('cx', px); dot.setAttribute('cy', y(v)); read([date, v]);
+  };
+  chart.onpointerleave = chart.onpointercancel = home;
+  return el('div', {class: 'chartBox'}, out, chart);
+}
+
+/* Prix d'alerte, gardés sur l'appareil */
+const saveAlerts = () => store.set('alerts', alerts).catch(() => toast('Mémoire de l\'appareil pleine : cette alerte ne sera pas gardée.'));
+const reached = (id, a) => { const p = byId.get(id); return !!p && p.price <= a.target && fits(p); };
+// Alertes tout juste atteintes, annoncées une seule fois par prix.
+function newlyReached() {
+  const hits = Object.entries(alerts).filter(([id, a]) => reached(id, a) && a.told !== byId.get(id).price);
+  for (const [id, a] of hits) a.told = byId.get(id).price;
+  if (hits.length) saveAlerts();
+  return hits.length;
+}
+const alertText = n => plural(n, 'article est passé sous ton prix d\'alerte', 'articles sont passés sous ton prix d\'alerte');
+function alertBox(p) {
+  const box = el('section', {class: 'alertBox'});
+  const form = target => {
+    const input = el('input', {type: 'number', inputmode: 'decimal', id: 'target', min: 1, step: 'any'}), error = el('p', {class: 'bad', role: 'alert', hidden: true});
+    input.value = target;
+    input.oninput = () => { error.hidden = true; };
+    const save = e => {
+      e.preventDefault();
+      const n = Math.round(parseFloat(input.value.replace(',', '.')) * 100) / 100;
+      if (!(n > 0) || n >= p.price) { error.textContent = `Choisis un prix entre 1 € et ${money(p.price)}.`; error.hidden = false; input.focus(); return; }
+      alerts[p.id] = {target: n, at: Date.now(), product: record(p, 'alert').product}; saveAlerts(); badge(); done();
+    };
+    box.replaceChildren(el('form', {onsubmit: save, novalidate: true}, el('label', {for: 'target'}, 'M\'alerter sous'), el('span', {class: 'euro'}, input, '€'), el('button', {class: 'btn alt'}, 'Activer')), error);
+  };
+  const done = () => {
+    const a = alerts[p.id];
+    box.replaceChildren(el('div', {class: 'set'}, el('span', {}, reached(p.id, a) ? 'Prix atteint : ' : 'Alerte sous ', el('b', {}, money(a.target))),
+      el('button', {class: 'link', onclick: () => { form(a.target); $('#target').select(); }}, 'Modifier'),
+      el('button', {class: 'link', onclick: () => { delete alerts[p.id]; saveAlerts(); badge(); form(suggestTarget(p)); }}, 'Retirer')),
+      el('p', {class: 'note'}, 'Tu verras l\'alerte en ouvrant l\'app, dans Mes likes.'));
+  };
+  alerts[p.id] ? done() : form(suggestTarget(p));
+  return box;
+}
+function adviceBox(p, same) {
+  // Un ancien like absent du dernier relevé n'a plus de prix fiable.
+  if (!byId.has(p.id)) return el('section', {class: 'advice is-wait'}, el('h3', {}, 'Plus en promo ou épuisé'), el('p', {}, 'Cet article n\'est pas dans le dernier relevé. Son prix a pu changer.'), alerts[p.id] && alertBox(p));
+  const a = advice(p, same);
+  return el('section', {class: 'advice is-' + a.kind}, el('h3', {}, a.title), el('p', {}, a.why), priceChart(p, a.usual),
+    el('p', {class: 'note'}, a.days ? `Suivi depuis ${plural(a.days, 'jour', 'jours')}.${a.days < 14 ? ' Le conseil s\'affine avec le temps.' : ''}` : 'Premier relevé aujourd\'hui : la courbe se dessinera au fil des jours.'), alertBox(p));
 }
 const wordsOf = q => fold(q).split(/\s+/).filter(Boolean);
 function finds(p, words) {
@@ -308,7 +386,8 @@ function drawFollow() {
 // Baisses de prix sur les likes, et nouveautés des recherches suivies.
 function news() {
   const drops = [...swipes.values()].filter(s => s.action !== 'nope' && byId.get(s.id)?.price < s.product.price * .97);
-  return {drops, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
+  const hits = Object.keys(alerts).filter(id => reached(id, alerts[id]));
+  return {drops, hits, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
 }
 
 let results = [], list = [], shown = 0, exploreCat = '';   // list : grille affichée au fil du défilement
@@ -341,7 +420,12 @@ function showLikes() {
   $('#tastes').textContent = !items.length ? 'Swipe à droite ce qui te plaît, tu le retrouveras ici.'
     : tastes.length ? `Ton style, pour l'instant : ${tastes.join(', ')}.` : 'Continue à swiper pour que ton style se dessine.';
   const {fresh} = news();
-  $('#news').replaceChildren(...(follows.length ? [el('h2', {}, 'Recherches suivies'), ...follows.map((f, i) => el('div', {class: 'follow'},
+  const watched = Object.entries(alerts).sort((a, b) => reached(...b) - reached(...a) || b[1].at - a[1].at);
+  $('#news').replaceChildren(...(watched.length ? [el('h2', {}, 'Mes alertes'), el('div', {class: 'strip'}, ...watched.map(([id, a]) => {
+    const now = byId.get(id);
+    return tile(now || a.product, !now ? 'Plus en promo ou épuisé' : now.price > a.target ? `Encore ${money(Math.ceil(now.price - a.target))} de baisse à attendre`
+      : fits(now) ? `Atteint : sous ${money(a.target)}` : 'Prix atteint, pas à ta taille', !now);
+  }))] : []), ...(follows.length ? [el('h2', {}, 'Recherches suivies'), ...follows.map((f, i) => el('div', {class: 'follow'},
     el('button', {onclick: () => {
       f.seen = followed(f).map(p => p.id); saveFollows();
       $('#query').value = f.q; exploreCat = f.cat; $('#sort').value = 'neuf'; location.hash = 'explorer';
@@ -361,7 +445,7 @@ function showLikes() {
 /* Fiche */
 function openProduct(p) {
   p = {sizes: [], ...p};           // un ancien like ne garde pas ses tailles
-  const opinion = verdict(p), {same, similar} = lookalikes(p, catalog.filter(q => swipes.get(q.id)?.action !== 'nope' && (q.brand === p.brand || matches(q))));
+  const {same, similar} = lookalikes(p, catalog.filter(q => swipes.get(q.id)?.action !== 'nope' && (q.brand === p.brand || matches(q))));
   const strip = (title, list, state) => list.length > 0 && el('section', {}, el('h2', {style: 'font-size:21px;padding:20px 0 10px'}, title), el('div', {class: 'strip'}, ...list.map(q => tile(q, state(q)))));
   const site = SITE.get(p.source), liked = swipes.get(p.id)?.action, wanted = p.sizes.filter(z => settings.sizes.includes(z));
   const stock = el('span', {}, 'Vérification…'), text = el('p', {}, 'Chargement…');
@@ -377,10 +461,9 @@ function openProduct(p) {
     el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand ? el('a', {href: hash(p.brand)}, p.brand) : p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
       p.brand && el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: hash(p.brand)}, `Tout voir de ${p.brand}`),
         allowed(settings.brands, p.brand) && el('button', {class: 'btn alt', onclick: () => hideBrand(p.brand)}, 'Masquer la marque')),
-      opinion && el('p', {class: opinion.bad ? 'bad' : opinion.short ? 'ok' : 'note'}, opinion.long),
+      adviceBox(p, same),
       el('ul', {}, p.sizes.length > 0 && row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
         row('Tu économises', money(p.old_price - p.price)),
-        p.hist?.length > 1 && row('Évolution du prix', p.hist.slice(-3).map(([d, x]) => ` le ${new Date(d).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'})}`).join(', puis ')),
         p.look?.length && row('Couleur, vue sur la photo', p.look[0]),
         row('Vendu par', p.source + (site?.from ? ` (${site.from})` : ''))),
       site?.from && el('p', {class: 'note'}, p.price <= 150 ? 'Hors Union européenne : compte un droit de douane de 3 € par type d\'article, plus de petits frais de traitement. Certaines boutiques les incluent déjà.'
@@ -390,7 +473,7 @@ function openProduct(p) {
       ),
     el('div', {class: 'buy'}, el('a', {class: 'btn', href: safe(p.url), target: '_blank', rel: 'noopener'}, `Voir chez ${p.source}`),
       el('button', {class: 'btn alt', 'aria-pressed': liked && liked !== 'nope' ? 'true' : 'false', onclick: () => choose(liked && liked !== 'nope' ? 'nope' : 'like')}, liked && liked !== 'nope' ? 'Retirer' : 'J\'aime'),
-      navigator.share && el('button', {class: 'btn alt', onclick: () => navigator.share({title: ` ${p.title}`.trim(), text: ` ${p.title}, ${money(p.price)} au lieu de ${money(p.old_price)}`, url: safe(p.url)}).catch(() => {})}, 'Partager')));
+      navigator.share && el('button', {class: 'btn alt', onclick: () => navigator.share({title: `${p.brand} ${p.title}`.trim(), text: `${`${p.brand} ${p.title}`.trim()}, ${money(p.price)} au lieu de ${money(p.old_price)}`, url: safe(p.url)}).catch(() => {})}, 'Partager')));
   if (!$('#product').open) $('#product').showModal();
   $('#productBody').scrollTop = 0;
   check(p, site, wanted, stock, text);
@@ -517,10 +600,11 @@ async function update() {
     applyLive(live);
     const good = catalog.filter(p => matches(p) && !swipes.has(p.id));
     const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => before.get(p.id) > p.price).length;
+    const hits = newlyReached();
     queue = []; refreshView();
     toast((stopped ? 'Arrêté. ' : 'À jour. ') + (fresh || cheaper
       ? [fresh && plural(fresh, 'nouvel article', 'nouveaux articles'), cheaper && plural(cheaper, 'baisse de prix', 'baisses de prix')].filter(Boolean).join(' et ') + ' pour toi.'
-      : 'Rien de nouveau pour l\'instant.') + (failed && !stopped ? ` ${plural(failed, 'boutique n\'a pas répondu', 'boutiques n\'ont pas répondu')}.` : ''), 5000);
+      : 'Rien de nouveau pour l\'instant.') + (failed && !stopped ? ` ${plural(failed, 'boutique n\'a pas répondu', 'boutiques n\'ont pas répondu')}.` : '') + (hits ? ` ${alertText(hits)}.` : ''), 5000);
   } catch {
     toast('Mise à jour impossible. Vérifie ta connexion et réessaie.', 5000);
   } finally {
@@ -547,7 +631,7 @@ function route() {
 }
 function badge() {
   if (!catalog.length) return;
-  const {drops, fresh} = news(), n = drops.length + fresh.reduce((a, b) => a + b, 0);
+  const {drops, hits, fresh} = news(), n = new Set([...drops.map(s => s.id), ...hits]).size + fresh.reduce((a, b) => a + b, 0);
   $('#likesCount').textContent = n > 99 ? '99+' : n; $('#likesCount').hidden = !n;
 }
 function bind() {
@@ -584,7 +668,7 @@ function bind() {
   });
   // Sauvegarde : pour changer de téléphone sans perdre ses goûts.
   $('#export').onclick = () => {
-    const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify({settings, follows, swipes: Object.fromEntries(swipes)})], {type: 'application/json'})), download: 'demarque-sauvegarde.json'});
+    const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify({settings, follows, alerts, swipes: Object.fromEntries(swipes)})], {type: 'application/json'})), download: 'demarque-sauvegarde.json'});
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -596,6 +680,7 @@ function bind() {
       for (const [id, s] of list) { const full = {...s, id}; swipes.set(id, full); await store.putSwipe(full); }
       saveSettings({...DEFAULTS, ...data.settings});
       if (Array.isArray(data.follows)) { follows = data.follows; saveFollows(); }
+      if (data.alerts) { alerts = Object.fromEntries(Object.entries(data.alerts).filter(([, a]) => a.target > 0 && typeof a.product?.title === 'string')); saveAlerts(); }
       learn(); refreshView();
       toast(`${plural(list.length, 'swipe restauré', 'swipes restaurés')}.`);
     } catch { toast('Ce fichier n\'est pas une sauvegarde Démarque.'); }
@@ -616,6 +701,7 @@ try {
   await store.open();
   settings = {...DEFAULTS, ...await store.get('settings')};
   follows = await store.get('follows') || [];
+  alerts = await store.get('alerts') || {};
   swipes = new Map((await store.swipes()).map(s => [s.id, s]));
   navigator.storage?.persist?.();
 } catch { toast('Navigation privée : tes choix ne seront pas gardés.'); }
@@ -630,6 +716,8 @@ try {
   learn();
   $('#deck').replaceChildren();
   refreshView();
+  const hits = newlyReached();
+  if (hits) toast(`${alertText(hits)}. À voir dans Mes likes.`, 6000);
 } catch (e) {
   console.error(e);
   $('#deck').replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Articles injoignables.'), el('p', {}, 'Vérifie ta connexion, puis réessaie.'),

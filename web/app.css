@@ -64,7 +64,7 @@ h1 { font-size:clamp(34px, 7vw, 56px); padding:18px 0 14px; }
 .price b { font-weight:600; font-size:21px; } .price s { color:var(--soft); } .price em { font-style:normal; font-weight:600; color:var(--sale); }
 .card .where { margin-top:4px; font-size:13px; color:var(--soft); }
 .tag { position:absolute; top:16px; left:16px; padding:6px 12px; border-radius:15px; background:#ffffffe6; box-shadow:0 1px 6px #0000001a; font-size:13px; font-weight:600; }
-.tag.right { left:auto; right:16px; } .tag.new { color:var(--sale); }
+.tag.right { left:auto; right:16px; } .tag.new, .tag.is-wait { color:var(--sale); } .tag.is-buy { color:var(--yes); }
 .stamp { position:absolute; inset:0; display:grid; place-items:center; opacity:0; pointer-events:none; }
 .stamp span { width:104px; height:104px; border-radius:50%; display:grid; place-items:center; color:#fff; }
 .stamp svg { width:52px; height:52px; } .stamp.like span { background:var(--yes); } .stamp.nope span { background:var(--no); } .stamp.super span { background:var(--blue); }
@@ -162,6 +162,18 @@ dialog::backdrop { background:#0006; animation:fade .25s; }
 #productBody ul { list-style:none; padding:0; margin:16px 0; border-top:1px solid var(--fill); }
 #productBody li { padding:12px 0; border-bottom:1px solid var(--fill); display:flex; justify-content:space-between; gap:16px; font-size:15px; } #productBody li span:last-child { text-align:right; color:var(--soft); }
 #productBody details { font-size:15px; } #productBody summary { min-height:44px; display:flex; align-items:center; color:#0066cc; cursor:pointer; } #productBody details p { white-space:pre-line; color:var(--soft); }
+/* Acheter ou attendre */
+.advice { margin:16px 0; padding:18px 20px; border-radius:20px; background:var(--bg); }
+.advice h3 { font-size:22px; letter-spacing:-.02em; line-height:1.15; margin-bottom:6px; } .advice.is-buy h3 { color:var(--yes); } .advice.is-wait h3 { color:var(--sale); }
+.advice > p:not(.note) { font-size:15px; }
+.chartBox { margin:14px 0 8px; } .read { font-size:14px; color:var(--soft); } .read b { color:var(--ink); font-size:17px; font-weight:600; font-variant-numeric:tabular-nums; }
+.chart { width:100%; height:auto; stroke:none; touch-action:pan-y; } .chart text { font-size:12px; fill:var(--soft); }
+.chart .line { fill:none; stroke:var(--blue); stroke-width:2; } .chart .dot { fill:var(--blue); stroke:var(--bg); stroke-width:2; }
+.chart .usual { stroke:#86868b; stroke-width:1; stroke-dasharray:4 4; } .chart .cursor { stroke:var(--line); stroke-width:1; }
+.alertBox { margin-top:14px; padding-top:14px; border-top:1px solid var(--line); font-size:15px; } .alertBox .bad { margin-top:8px; }
+.alertBox form, .alertBox .set { display:flex; align-items:center; gap:10px; } .alertBox label, .alertBox .set span { flex:1; }
+.euro { display:flex; align-items:center; gap:6px; } .euro input[type=number] { width:88px; height:44px; background:var(--tile); text-align:right; appearance:textfield; } .euro input::-webkit-inner-spin-button { appearance:none; }
+.alertBox .btn { padding:10px 16px; } .alertBox .link { padding:0 4px; }
 .ok { color:var(--yes) !important; } .bad { color:var(--no) !important; }
 
 #toast { position:fixed; z-index:9; left:50%; top:calc(var(--top) + var(--bar) + 10px); transform:translateX(-50%); width:max-content; max-width:calc(100vw - 32px); padding:13px 20px; border-radius:24px; background:var(--ink); color:#fff; font-size:15px; text-align:center; animation:fade .2s; display:flex; align-items:center; gap:14px; } #toast button { min-height:44px; margin:-12px -6px -12px 0; padding:0 6px; color:#7ab8ff; font-weight:600; }

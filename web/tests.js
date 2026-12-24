@@ -1,7 +1,7 @@
 // Tests hors ligne, sur des cas réels rencontrés dans les boutiques.
 // Lancés par le robot (node --test) avant chaque collecte ; utilisables aussi dans un navigateur.
 import {findBrand, findCategory, finish, isMenswear, merge, normalizeSize, parse} from './catalog.js';
-import {benchmarks, dealScore, inflated, lookalikes, topDeals} from './deals.js';
+import {advise, benchmarks, dealScore, inflated, lookalikes, priceLine, suggestTarget, topDeals} from './deals.js';
 import {features, rank, score, seeded, topTastes, train} from './taste.js';
 import {compress, dot, principalAxes, unit} from './vision.js';
 
@@ -90,6 +90,24 @@ export const TESTS = {
     const v = Array.from({length: 64}, (_, i) => i ? 0 : 127), w = v.map((_, i) => i === 1 ? 127 : 0);
     const near = lookalikes({...good, vec: v}, [p(30, 'Herno', 40, 100, {vec: v}), p(31, 'Autre', 40, 100, {vec: v}), p(32, 'Herno', 40, 100, {vec: w})]);
     same([near.same.map(x => x.id), near.similar.map(x => x.id)], [[30], [31]], 'même article et similaires');
+  },
+  'acheter ou attendre'() {
+    const today = '2027-01-20', marks = new Map([['Herno|Vestes', 100]]);
+    const p = (price, more) => ({brand: 'Herno', category: 'Vestes', price, old_price: 300, ref: 300, low: price, since: '2027-01-01', ...more});
+    const kind = (x, other) => { const a = advise(x, {marks, today, other}); return [a.kind, a.title]; };
+    same(kind(p(60)), ['buy', 'Achète maintenant'], 'très bas');
+    same(kind(p(80)), ['buy', 'Bon prix'], 'bas');
+    same(kind(p(100)), ['ok', 'Prix correct'], 'moyen');
+    same(kind(p(130)), ['wait', 'Attends une baisse'], 'cher');
+    same(kind(p(60, {low: 50})), ['wait', 'Attends un peu'], 'déjà vu moins cher');
+    same(kind(p(60, {ref: 200})), ['wait', 'Méfie-toi de la remise'], 'prix barré relevé');
+    same(kind(p(60), {price: 50, source: 'X'}), ['wait', 'Moins cher ailleurs'], 'ailleurs');
+    same(kind(p(100, {drop: 140})), ['buy', 'C\'est le bon moment'], 'baisse récente');
+    same(kind(p(60, {brand: ''})), ['ok', 'Prix correct'], 'sans comparaison, pas d\'avis tranché');
+    same(advise(p(60), {marks, today}).days, 19, 'durée de suivi');
+    same(priceLine(p(60, {hist: [['2027-01-01', 90], ['2027-01-10', 60]]}), today), [['2027-01-01', 90], ['2027-01-10', 60], [today, 60]], 'courbe jusqu\'à aujourd\'hui');
+    same(priceLine(p(60, {since: today}), today), [[today, 60]], 'premier jour');
+    same([suggestTarget(p(200)), suggestTarget(p(200, {low: 150})), suggestTarget(p(12))], [170, 145, 10], 'prix d\'alerte conseillé');
   },
   'axes d\'image'() {
     const rng = seeded(3), list = Array.from({length: 300}, () => {
