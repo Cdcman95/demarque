@@ -188,7 +188,7 @@ function drag(c, p) {
   c.onpointercancel = back;
 }
 const record = (p, action) => ({id: p.id, action, at: Date.now(), product: {id: p.id, source: p.source, url: p.url, title: p.title, brand: p.brand,
-  category: p.category, image: p.image, price: p.price, old_price: p.old_price, discount: p.discount, look: p.look, vec: p.vec && Array.from(p.vec)}});
+  category: p.category, image: p.image, price: p.price, old_price: p.old_price, discount: p.discount, sizes: p.sizes, look: p.look, vec: p.vec && Array.from(p.vec)}});
 function remember(p, action) {
   const s = record(p, action);
   swipes.set(p.id, s);
@@ -317,6 +317,7 @@ function showLikes() {
 
 /* Fiche */
 function openProduct(p) {
+  p = {sizes: [], ...p};           // un ancien like ne garde pas ses tailles
   const opinion = verdict(p), {same, similar} = lookalikes(p, catalog.filter(q => swipes.get(q.id)?.action !== 'nope' && (q.brand === p.brand || matches(q))));
   const strip = (title, list, state) => list.length > 0 && el('section', {}, el('h2', {style: 'font-size:21px;padding:20px 0 10px'}, title), el('div', {class: 'strip'}, ...list.map(q => tile(q, state(q)))));
   const site = SITE.get(p.source), liked = swipes.get(p.id)?.action, wanted = p.sizes.filter(z => settings.sizes.includes(z));
@@ -332,7 +333,7 @@ function openProduct(p) {
     el('button', {class: 'close', 'aria-label': 'Fermer', onclick: () => $('#product').close()}, icon('nope')), photo(p, 1000),
     el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand || p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
       opinion && el('p', {class: opinion.bad ? 'bad' : opinion.short ? 'ok' : 'note'}, opinion.long),
-      el('ul', {}, row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
+      el('ul', {}, p.sizes.length > 0 && row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
         row('Tu économises', money(p.old_price - p.price)),
         p.hist?.length > 1 && row('Évolution du prix', p.hist.slice(-3).map(([d, x]) => ` le ${new Date(d).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'})}`).join(', puis ')),
         p.look?.length && row('Vu sur la photo', p.look.join(', ')),

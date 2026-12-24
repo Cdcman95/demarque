@@ -47,7 +47,7 @@ export function shuffle(list, rng) {
 }
 
 // swipes : [{product, action, at}]. Renvoie null s'il manque du signal.
-export function train(swipes, {epochs = 30, lr = 0.25, l2 = 0.004} = {}) {
+export function train(swipes, {epochs = Math.max(8, Math.min(30, Math.round(12000 / swipes.length))), lr = 0.25, l2 = 0.004} = {}) {
   const likes = swipes.filter(s => LABELS[s.action][0]).length;
   if (swipes.length < MIN_SWIPES || !likes || likes === swipes.length) return null;
   // Les 1 500 derniers swipes suffisent, et le téléphone reste rapide.
