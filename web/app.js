@@ -28,7 +28,7 @@ function el(tag, props = {}, ...children) {
   e.append(...children.filter(c => c != null && c !== false));
   return e;
 }
-const icon = act => $(`[data-act=${act}] svg`).cloneNode(true);
+const icon = act => { const s = $(`[data-act=${act}] svg, #icon-${act}`).cloneNode(true); s.removeAttribute('id'); s.removeAttribute('hidden'); return s; };
 const money = n => new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 ? 2 : 0}).format(n);
 const count = n => n.toLocaleString('fr-FR');
 const plural = (n, one, many) => `${count(n)} ${n > 1 ? many : one}`;
@@ -52,8 +52,9 @@ function photo(p, width) {
 }
 const price = p => el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), el('em', {}, `−${p.discount} %`));
 let toastTimer;
-function toast(text, ms = 3500) {
-  $('#toast').textContent = text; $('#toast').hidden = false;
+function toast(text, ms = 3500, undoIt) {
+  $('#toast').replaceChildren(el('span', {}, text), ...(undoIt ? [el('button', {onclick: () => { $('#toast').hidden = true; undoIt(); }}, 'Annuler')] : []));
+  $('#toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, ms);
 }
 function when(iso) {
@@ -108,6 +109,45 @@ function saveSettings(change) {
   queue = [];                    // la pile sera refaite avec les nouveaux critères
 }
 
+/* Marques : masquer d'un geste, ou tout voir */
+function hideBrand(brand) {
+  const before = settings.brands, keep = $('#decouvrir').hidden ? null : queue.filter(p => p.brand !== brand);
+  $('#product').close();
+  saveSettings({brands: {...before, hidden: [...new Set([...before.hidden, brand])], only: before.only.filter(x => x !== brand)}});
+  // En pleine pile, on garde l'ordre des cartes : seule la marque masquée disparaît.
+  if (keep?.length) { remaining = keep.length; queue = keep; history = history.filter(p => p.brand !== brand); }
+  refreshView();
+  toast(`${brand} ne s'affichera plus.`, 6000, () => { saveSettings({brands: before}); refreshView(); });
+}
+const hash = brand => '#marque/' + encodeURIComponent(brand);
+let brandCat = '', brandAll = false;
+function showBrand() {
+  const brand = brandOf(), hidden = !allowed(settings.brands, brand);
+  if (!brand) return location.replace('#decouvrir');
+  // Ici la marque a été demandée : on ignore le choix des marques et des boutiques, pas les tailles ni la remise.
+  const open = {...settings, brands: DEFAULTS.brands, shops: DEFAULTS.shops, cats: []};
+  const every = catalog.filter(p => p.brand === brand), mine = every.filter(p => matches(p, open)), base = brandAll ? every : mine;
+  const cats = CATEGORIES.filter(c => base.some(p => p.category === c));
+  if (!cats.includes(brandCat)) brandCat = '';
+  $('#brandName').textContent = brand;
+  $('#brandLead').textContent = !every.length ? 'Aucun article en promo pour le moment.'
+    : `${plural(mine.length, 'article', 'articles')} à tes critères, sur ${count(every.length)} en promo.`;
+  $('#brandHide').textContent = hidden ? 'Réafficher cette marque' : 'Masquer cette marque';
+  $('#brandHide').onclick = () => {
+    if (!hidden) return hideBrand(brand);
+    const b = settings.brands;
+    saveSettings({brands: b.mode === 'only' ? {...b, only: [...b.only, brand], hidden: b.hidden.filter(x => x !== brand)} : {...b, hidden: b.hidden.filter(x => x !== brand)}});
+    refreshView(); toast(`${brand} s'affiche de nouveau.`);
+  };
+  $('#brandChips').replaceChildren(
+    chip('À mes critères', () => { brandAll = false; showBrand(); }, !brandAll), chip('Toutes tailles et remises', () => { brandAll = true; showBrand(); }, brandAll),
+    ...(cats.length > 1 ? cats.map(c => chip(c, () => { brandCat = brandCat === c ? '' : c; showBrand(); }, c === brandCat)) : []));
+  list = base.filter(p => !brandCat || p.category === brandCat).sort((a, b) => b.discount - a.discount || a.price - b.price);
+  $('#brandGrid').replaceChildren(); shown = 0;
+  if (!list.length) $('#brandGrid').append(el('p', {class: 'note'}, 'Rien à tes critères. Essaie « Toutes tailles et remises ».'));
+  more();
+}
+
 /* Découvrir */
 function fill() {
   const items = catalog.filter(p => !swipes.has(p.id) && matches(p));
@@ -150,7 +190,9 @@ function draw() {
 }
 function card(p) {
   const c = el('article', {class: 'card', 'data-id': p.id}, photo(p, 900),
-    el('div', {class: 'text'}, el('div', {class: 'big'}, p.brand || p.source), el('div', {class: 'name'}, p.title), price(p),
+    el('div', {class: 'text'}, p.brand ? el('div', {class: 'brandLine'}, el('a', {class: 'big', href: hash(p.brand), draggable: 'false', 'aria-label': `Voir tout ${p.brand}`}, p.brand),
+        el('button', {class: 'mute', 'aria-label': `Masquer ${p.brand}`, title: `Masquer ${p.brand}`, onclick: () => hideBrand(p.brand)}, icon('hide')))
+      : el('div', {class: 'big'}, p.source), el('div', {class: 'name'}, p.title), price(p),
       el('div', {class: 'where'}, `${[...p.sizes].sort(bySize).join(' · ')}  chez ${p.source}`)),
     p.drop ? el('div', {class: 'tag new'}, 'Prix en baisse') : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
     p.discovery ? el('div', {class: 'tag right'}, 'Découverte') : p.match != null && el('div', {class: 'tag right'}, `${p.match} % ton style`),
@@ -162,7 +204,7 @@ function drag(c, p) {
   let x0, y0, dx = 0, dy = 0, t0, on = false;
   const choice = () => dy < -90 && -dy > Math.abs(dx) ? 'super' : dx > 90 ? 'like' : dx < -90 ? 'nope' : null;
   c.onpointerdown = e => {
-    if (c.id !== 'top' || e.button) return;
+    if (c.id !== 'top' || e.button || e.target.closest('.brandLine a, .mute')) return;
     on = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; t0 = e.timeStamp;
     c.setPointerCapture(e.pointerId); c.classList.remove('settle');
   };
@@ -269,7 +311,7 @@ function news() {
   return {drops, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
 }
 
-let results = [], shown = 0, exploreCat = '';
+let results = [], list = [], shown = 0, exploreCat = '';   // list : grille affichée au fil du défilement
 function explore() {
   $('#exploreCats').replaceChildren(...['', ...CATEGORIES].map(c => chip(c || 'Tout', () => { exploreCat = c; explore(); }, c === exploreCat)));
   const words = wordsOf($('#query').value);
@@ -282,15 +324,16 @@ function explore() {
     gout: model ? (a, b) => taste.get(b) - taste.get(a) : (a, b) => b.discount - a.discount}[by];
   results = [...results].sort(order);
   $('#exploreCount').textContent = results.length ? plural(results.length, 'article', 'articles') : 'Aucun article. Essaie un autre mot ou élargis tes filtres.';
-  $('#exploreGrid').replaceChildren(); shown = 0;
+  $('#exploreGrid').replaceChildren(); shown = 0; list = results;
   more();
 }
 function more() {
-  if (shown >= results.length || $('#explorer').hidden) return;
-  $('#exploreGrid').append(...results.slice(shown, shown + PAGE).map(p => tile(p)));
+  const main = $('main:not([hidden])'), grid = main?.querySelector('.endless');
+  if (!grid || shown >= list.length) return;
+  grid.append(...list.slice(shown, shown + PAGE).map(p => tile(p)));
   shown += PAGE;
   // L'observateur ne prévient qu'aux changements : on complète si le bas reste visible.
-  requestAnimationFrame(() => { if ($('#more').getBoundingClientRect().top < innerHeight + 600) more(); });
+  requestAnimationFrame(() => { if (main.querySelector('.more').getBoundingClientRect().top < innerHeight + 600) more(); });
 }
 function showLikes() {
   const items = [...swipes.values()].filter(s => s.action !== 'nope').sort((a, b) => b.at - a.at);
@@ -331,7 +374,9 @@ function openProduct(p) {
   };
   $('#productBody').replaceChildren(
     el('button', {class: 'close', 'aria-label': 'Fermer', onclick: () => $('#product').close()}, icon('nope')), photo(p, 1000),
-    el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand || p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
+    el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand ? el('a', {href: hash(p.brand)}, p.brand) : p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
+      p.brand && el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: hash(p.brand)}, `Tout voir de ${p.brand}`),
+        allowed(settings.brands, p.brand) && el('button', {class: 'btn alt', onclick: () => hideBrand(p.brand)}, 'Masquer la marque')),
       opinion && el('p', {class: opinion.bad ? 'bad' : opinion.short ? 'ok' : 'note'}, opinion.long),
       el('ul', {}, p.sizes.length > 0 && row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
         row('Tu économises', money(p.old_price - p.price)),
@@ -342,11 +387,7 @@ function openProduct(p) {
         : 'Hors Union européenne : au-dessus de 150 €, des droits de douane s\'ajoutent. Vérifie au paiement si la boutique les inclut.'),
       strip('Le même, ailleurs', same, q => `Chez ${q.source}`), strip('Dans le même style', similar, () => null),
       el('details', {}, el('summary', {}, 'Description de la boutique'), text),
-      p.brand && el('button', {class: 'link', onclick: () => {
-        const b = settings.brands;
-        saveSettings({brands: {...b, hidden: [...new Set([...b.hidden, p.brand])], only: b.only.filter(x => x !== p.brand)}});
-        $('#product').close(); refreshView(); toast(`${p.brand} ne s'affichera plus.`);
-      }}, `Ne plus voir ${p.brand}`)),
+      ),
     el('div', {class: 'buy'}, el('a', {class: 'btn', href: safe(p.url), target: '_blank', rel: 'noopener'}, `Voir chez ${p.source}`),
       el('button', {class: 'btn alt', 'aria-pressed': liked && liked !== 'nope' ? 'true' : 'false', onclick: () => choose(liked && liked !== 'nope' ? 'nope' : 'like')}, liked && liked !== 'nope' ? 'Retirer' : 'J\'aime'),
       navigator.share && el('button', {class: 'btn alt', onclick: () => navigator.share({title: ` ${p.title}`.trim(), text: ` ${p.title}, ${money(p.price)} au lieu de ${money(p.old_price)}`, url: safe(p.url)}).catch(() => {})}, 'Partager')));
@@ -409,7 +450,9 @@ function drawPicker() {
       saveSettings({[picking]: {...r, [list]: add ? [...r[list], name] : r[list].filter(x => x !== name)}});
       pickerFoot();
     };
-    return el('label', {class: 'row'}, el('span', {}, name || none), el('small', {}, count(n)), box);
+    return picking === 'brands' && name
+      ? el('div', {class: 'row'}, el('a', {href: hash(name)}, name), el('small', {}, count(n)), el('label', {'aria-label': `Afficher ${name}`}, box))
+      : el('label', {class: 'row'}, el('span', {}, name || none), el('small', {}, count(n)), box);
   }));
   if (!rows.length) $('#pickerList').append(el('p', {class: 'note'}, 'Rien à ce nom.'));
   pickerFoot();
@@ -489,11 +532,13 @@ async function update() {
 }
 
 /* Navigation */
-const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings};
-const current = () => VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'decouvrir';
+const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings, marque: showBrand};
+const current = () => { const name = location.hash.slice(1).split('/')[0]; return VIEWS[name] ? name : 'decouvrir'; };
+function brandOf() { try { return decodeURIComponent(location.hash.split('/').slice(1).join('/')); } catch { return ''; } }
 function refreshView() { badge(); if (catalog.length || current() !== 'decouvrir') VIEWS[current()](); }
 function route() {
   const name = current();
+  brandCat = ''; brandAll = false;
   $$('dialog[open]').forEach(d => d.close());
   for (const v in VIEWS) $('#' + v).hidden = v !== name;
   $$('header a, #menu nav a').forEach(a => a.hash === '#' + name && a.id !== 'logo' ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -525,7 +570,8 @@ function bind() {
   $('#query').oninput = () => { clearTimeout(typing); typing = setTimeout(explore, 150); };
   $('#sort').onchange = explore;
   $('#searchBtn').onclick = () => setTimeout(() => $('#query').focus());
-  new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, {rootMargin: '600px'}).observe($('#more'));
+  const bottom = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) more(); }, {rootMargin: '600px'});
+  $$('.more').forEach(m => bottom.observe(m));
   $('#mini').oninput = e => { $('#miniOut').textContent = `−${e.target.value} %`; };
   $('#mini').onchange = e => saveSettings({min_discount: +e.target.value});
   $('#maxi').onchange = e => saveSettings({max_price: +e.target.value > 0 ? +e.target.value : null});

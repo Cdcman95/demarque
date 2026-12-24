@@ -130,8 +130,10 @@ const canon = name => {
 export function findBrand(title, tags, collections, {firstWord = false, handle = '', source = ''} = {}) {
   for (const tag of tags) {
     const m = tag.match(/^(?:filter-)?(?:brand|marca|vendor_name|designer|BR)(?:::|:|_)\s*(.+)$/i);
-    if (m && plain(m[1]) && !GENERIC.test(plain(m[1]))) return canon(m[1]);
+    if (m && /[a-z]/.test(plain(m[1])) && !GENERIC.test(plain(m[1]))) return canon(m[1]);
   }
+  const all = collections.find(c => / \| All$/.test(c.title));   // « Herno | All » : Bruna Rosso
+  if (all) return canon(all.title.slice(0, -6));
   if (/^END\b/.test(title)) return 'END.';
   if (/^vetements\s/i.test(title)) return 'Vetements';   // jamais ailleurs : c'est aussi le mot « vêtements »
   const padded = ` ${plain(title)} `;
@@ -193,7 +195,7 @@ export function parse(source, p, {menOnly = false, brand = '', firstWord = false
   if (discount < KEEP_FROM) return null;
 
   brand = brand || findBrand(title, tags, collections, {firstWord, source, handle: p.handle || p.url.split(/[?#]/)[0].split('/').pop()});
-  if (brand && title.toLowerCase().startsWith(brand.toLowerCase() + ' ')) title = title.slice(brand.length).trim();
+  if (brand && title.toLowerCase().startsWith(brand.toLowerCase() + ' ')) title = title.slice(brand.length).replace(/^[\s|–—:,-]+/, '') || title;
   return {
     id: `${source}:${p.id.split('/').pop()}`, source, url: p.url, title: tidy(title), brand, category,
     image: media[0].url, price: price / 100, old_price: old / 100, discount,

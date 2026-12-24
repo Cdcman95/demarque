@@ -34,6 +34,8 @@ export const TESTS = {
       ['Sweat Chenille', ['BR_UNIFORM EXPERIMENT'], ['Homme'], {}, 'Uniform Experiment'],
       ['Logo Hoodie', ['Men'], ['Men'], {handle: 'overkill-logo-hoodie', source: 'Overkill'}, 'Overkill'],
       ['Chino vert', [], ['Vêtements'], {}, ''],
+      ['La Giacca Down Jacket', ['brand_74', 'Clothing'], ['Men', 'Herno | All'], {}, 'Herno'],
+      ['Sorin Jacket', ['brand_3118'], ['Men'], {}, ''],
       ['Nike Jordan x Awake NY Track Jacket', [], [], {}, 'Jordan'],
       ['Black Wool Jacket', ['black'], ['Black'], {handle: 'black-wool-jacket'}, ''],
       ['NN.07 Holiday Shorts', [], [], {}, 'NN07']])

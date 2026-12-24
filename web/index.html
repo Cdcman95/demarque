@@ -56,7 +56,15 @@
   <button class="link" id="follow" hidden></button>
   <div class="listHead"><span id="exploreCount" role="status"></span>
     <label>Trier par <select id="sort"><option value="gout">Mes goûts</option><option value="remise">Remise</option><option value="prix">Prix croissant</option><option value="neuf">Nouveautés</option></select></label></div>
-  <div class="grid" id="exploreGrid"></div><div id="more"></div>
+  <div class="grid endless" id="exploreGrid"></div><div class="more"></div>
+</main>
+
+<main id="marque" hidden>
+  <h1 id="brandName"></h1>
+  <p class="lead" id="brandLead"></p>
+  <button class="link" id="brandHide"></button>
+  <div class="chips" id="brandChips"></div>
+  <div class="grid endless" id="brandGrid"></div><div class="more"></div>
 </main>
 
 <main id="likes" hidden>
@@ -102,6 +110,7 @@
 
 <dialog autofocus id="product" class="sheet" aria-labelledby="productTitle"><div id="productBody"></div></dialog>
 
+<svg id="icon-hide" viewBox="0 0 24 24" hidden aria-hidden="true"><path d="M4 4l16 16M10 6.300A9.500 9.500 0 0 1 12 6c5 0 8 4 9 6a14 14 0 0 1-2.600 3.400M6.500 8A14 14 0 0 0 3 12c1 2 4 6 9 6a9 9 0 0 0 4-.900M10 10.200a2.800 2.800 0 0 0 3.900 3.900"/></svg>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
 </body>
