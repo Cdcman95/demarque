@@ -1,28 +1,36 @@
-// Modèle de goût : régression logistique entraînée dans le navigateur sur tes swipes.
-// Caractéristiques : marque, catégorie, boutique, mots du titre, prix, remise.
-// Un vecteur d'image (CLIP) pourra s'ajouter dans features() sans changer le reste.
+// Modèle de goût, entraîné dans le navigateur sur tes swipes.
+// L'image de chaque article est lue par un réseau de neurones spécialisé mode (voir robot/vision.mjs),
+// qui la résume en 64 nombres. Une régression logistique apprend ensuite ce que tu aimes
+// à partir de ces nombres, de la marque, de la catégorie, des mots du titre et du prix.
 export const MIN_SWIPES = 10;     // en dessous, pas assez de signal pour classer
 const EXPLORATION = 0.15;         // part de découvertes dans le fil
+const IMAGE_WEIGHT = 2.5;         // poids de l'image face aux autres indices
 const LABELS = {nope: [0, 1], like: [1, 1], super: [1, 2]}; // cible, poids
 const STOPWORDS = new Set(['the', 'and', 'in', 'with', 'a', 'of', 'for', 'by', 'x', 'men', 'mens', 's',
-  'en', 'de', 'à', 'et', 'la', 'le', 'du', 'di', 'con', 'e']);
+  'en', 'de', 'à', 'et', 'la', 'le', 'du', 'di', 'con', 'e', 'avec', 'pour', 'uomo', 'homme']);
 
 export function features(p) {
-  const f = {biais: 1, ['cat:' + p.category]: 1, ['site:' + p.source]: 0.5};
-  if (p.brand) f['marque:' + p.brand.toLowerCase()] = 1;
+  const f = {biais: 1, ['cat:' + p.category]: 1, ['site:' + p.source]: 0.3};
+  if (p.brand) f['marque:' + p.brand] = 1;
+  for (const l of p.look || []) f['look:' + l] = 0.7;
   const words = [...new Set(p.title.toLowerCase().match(/\p{L}+/gu) || [])].filter(w => !STOPWORDS.has(w));
-  for (const w of words) f['mot:' + w] = 1 / Math.sqrt(words.length);
+  for (const w of words) f['mot:' + w] = 0.7 / Math.sqrt(words.length);
   f.prix = Math.log10(Math.max(p.price, 1)) - 2;
   f.remise = p.discount / 100 - 0.6;
+  if (p.vec) for (let i = 0; i < p.vec.length; i++) f['v' + i] = IMAGE_WEIGHT * p.vec[i] / 127;
   return f;
 }
 
 const sigmoid = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
-const dot = (w, f) => Object.entries(f).reduce((s, [k, v]) => s + (w[k] || 0) * v, 0);
+function dot(w, f) {
+  let s = 0;
+  for (const k in f) s += (w[k] || 0) * f[k];
+  return s;
+}
 export const score = (w, p) => sigmoid(dot(w, features(p)));
 
 // Générateur pseudo-aléatoire à graine : l'entraînement donne toujours le même résultat.
-function seeded(a) {
+export function seeded(a) {
   return () => {
     a = a + 0x6D2B79F5 | 0;
     let t = Math.imul(a ^ a >>> 15, 1 | a);
@@ -30,7 +38,7 @@ function seeded(a) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
-function shuffle(list, rng) {
+export function shuffle(list, rng) {
   for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [list[i], list[j]] = [list[j], list[i]];
@@ -38,30 +46,45 @@ function shuffle(list, rng) {
   return list;
 }
 
-// swipes : [{product, action}]. Renvoie null s'il manque du signal.
-export function train(swipes, epochs = 40, lr = 0.3, l2 = 0.01) {
-  if (swipes.length < MIN_SWIPES || new Set(swipes.map(s => LABELS[s.action][0])).size < 2) return null;
-  const data = swipes.map(s => [features(s.product), ...LABELS[s.action]]);
+// swipes : [{product, action, at}]. Renvoie null s'il manque du signal.
+export function train(swipes, {epochs = 30, lr = 0.25, l2 = 0.004} = {}) {
+  const likes = swipes.filter(s => LABELS[s.action][0]).length;
+  if (swipes.length < MIN_SWIPES || !likes || likes === swipes.length) return null;
+  // Les 1 500 derniers swipes suffisent, et le téléphone reste rapide.
+  const recent = [...swipes].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 1500);
+  const pos = Math.max(1, recent.filter(s => LABELS[s.action][0]).length), neg = Math.max(1, recent.length - pos);
+  // On refuse bien plus qu'on n'aime : chaque camp pèse autant.
+  const data = recent.map(s => {
+    const [target, weight] = LABELS[s.action];
+    return [features(s.product), target, weight * Math.min(4, recent.length / 2 / (target ? pos : neg))];
+  });
   const rng = seeded(1), w = {};
   for (let e = 0; e < epochs; e++) {
-    const step = lr / (1 + 0.1 * e);
+    const step = lr / (1 + 0.15 * e);
     for (const [f, target, weight] of shuffle(data, rng)) {
-      const error = sigmoid(dot(w, f)) - target;
-      for (const [k, v] of Object.entries(f)) w[k] = (w[k] || 0) - step * (weight * error * v + l2 * (w[k] || 0));
+      const error = weight * (sigmoid(dot(w, f)) - target);
+      for (const k in f) w[k] = (w[k] || 0) - step * (error * f[k] + l2 * (w[k] || 0));
     }
   }
   return w;
 }
 
-// Trie par goût prédit, en glissant des découvertes tirées au hasard.
-export function rank(products, w, rng = Math.random) {
-  if (!w) return shuffle(products.map(p => ({...p, match: null, discovery: false})), rng);
-  const scored = products.map(p => ({...p, match: Math.round(100 * score(w, p)), discovery: false}))
-    .sort((a, b) => b.match - a.match);
+// Trie par goût prédit, glisse des découvertes, et évite les séries d'une même marque.
+export function rank(products, w, limit = 40, rng = Math.random) {
+  const pool = w
+    ? products.map(p => ({...p, match: Math.round(100 * score(w, p)), discovery: false})).sort((a, b) => b.match - a.match)
+    : shuffle(products.map(p => ({...p, match: null, discovery: false})), rng);
   const out = [];
-  while (scored.length) {
-    const discovery = scored.length > 1 && rng() < EXPLORATION;
-    const [p] = scored.splice(discovery ? 1 + Math.floor(rng() * (scored.length - 1)) : 0, 1);
+  while (pool.length && out.length < limit) {
+    const discovery = !!w && pool.length > 1 && rng() < EXPLORATION;
+    let i = 0;
+    if (discovery) i = 1 + Math.floor(rng() * (pool.length - 1));
+    else {
+      const last = out.slice(-3), fresh = pool.slice(0, 60).findIndex(p => !last.some(q =>
+        q.brand && q.brand === p.brand || (!w && (q.source === p.source || q.category === p.category))));
+      i = Math.max(0, fresh);
+    }
+    const [p] = pool.splice(i, 1);
     p.discovery = discovery;
     out.push(p);
   }
@@ -69,7 +92,7 @@ export function rank(products, w, rng = Math.random) {
 }
 
 // Ce que le modèle a compris, pour l'afficher.
-export function topTastes(w, n = 5) {
-  return Object.entries(w || {}).filter(([k, v]) => /^(marque|cat|mot):/.test(k) && v > 0)
+export function topTastes(w, n = 6) {
+  return Object.entries(w || {}).filter(([k, v]) => /^(marque|cat|look):/.test(k) && v > 0.15)
     .sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k.slice(k.indexOf(':') + 1));
 }

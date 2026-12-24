@@ -1,0 +1,590 @@
+import {CATEGORIES, LETTER_SIZES, collectAll, details, finish, memory, normalizeSize} from './catalog.js';
+import {benchmarks, inflated, lookalikes, topDeals, usual} from './deals.js';
+import {SITE, SITES} from './sites.js';
+import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
+import * as store from './store.js';
+
+const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s);
+const DIMS = 64, PAGE = 40, LIVE_MAX_AGE = 3 * 864e5;
+const LIVE_QUERIES = ['jackets coats', 'knitwear hoodies', 't-shirts shirts polo', 'trousers jeans shorts'];
+const DEFAULTS = {sizes: ['M', 'L'], min_discount: 50, max_price: null, cats: [], eu_only: false,
+  brands: {mode: 'all', hidden: [], only: []}, shops: {mode: 'all', hidden: [], only: []}};
+
+let catalog = [], byId = new Map(), updated = null, etag = null;   // articles en promo
+let settings = DEFAULTS, swipes = new Map(), model = null;         // ce que l'app sait de toi
+let queue = [], history = [], remaining = 0, since = 0;            // pile en cours
+let updating = null;
+let marks = new Map();                                             // prix habituels par marque et catégorie
+let follows = [];                                                  // recherches suivies : {q, cat, seen: [ids]}
+
+/* Outils */
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e[k] = v;
+    else if (v != null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...children.filter(c => c != null && c !== false));
+  return e;
+}
+const icon = act => $(`[data-act=${act}] svg`).cloneNode(true);
+const money = n => new Intl.NumberFormat('fr-FR', {style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 ? 2 : 0}).format(n);
+const count = n => n.toLocaleString('fr-FR');
+const plural = (n, one, many) => `${count(n)} ${n > 1 ? many : one}`;
+const safe = u => /^https:\/\//.test(u) ? u : '#';
+const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const bySize = (a, b) => (LETTER_SIZES.indexOf(a) + 1 || 99) - (LETTER_SIZES.indexOf(b) + 1 || 99);
+const localDate = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function photo(p, width) {
+  let src = safe(p.image);
+  try {
+    const u = new URL(p.image);
+    if (u.hostname === 'cdn.shopify.com' || u.pathname.includes('/cdn/shop/')) { u.searchParams.set('width', width); src = u.href; }
+  } catch {}
+  const box = el('div', {class: 'photo'});
+  const img = el('img', {alt: `${p.brand} ${p.title}`.trim(), draggable: 'false', loading: width < 600 ? 'lazy' : 'eager', decoding: 'async'});
+  img.onload = () => img.classList.add('ready');
+  img.onerror = () => { box.classList.add('broken'); };
+  img.src = src;
+  box.append(img);
+  return box;
+}
+const price = p => el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), el('em', {}, `−${p.discount} %`));
+let toastTimer;
+function toast(text, ms = 3500) {
+  $('#toast').textContent = text; $('#toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, ms);
+}
+function when(iso) {
+  if (!iso) return 'jamais';
+  const d = new Date(iso), time = d.toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'});
+  const days = Math.round((Date.parse(localDate()) - Date.parse(localDate(d))) / 864e5);
+  return days <= 0 ? `aujourd'hui à ${time}` : days === 1 ? `hier à ${time}` : d.toLocaleDateString('fr-FR', {day: 'numeric', month: 'long'});
+}
+
+/* Données */
+async function loadCatalog(force) {
+  const r = await fetch('products.json', {cache: force ? 'reload' : 'no-cache'});
+  if (!r.ok) throw Error('HTTP ' + r.status);
+  const tag = r.headers.get('etag');
+  if (tag && tag === etag && !force) return false;
+  const [data, bin] = await Promise.all([r.json(),
+    fetch('vectors.bin', {cache: force ? 'reload' : 'no-cache'}).then(v => v.ok ? v.arrayBuffer() : null).catch(() => null)]);
+  etag = tag;
+  catalog = data.products;
+  // Les vecteurs suivent l'ordre des articles : une longueur différente signale deux versions mélangées.
+  if (bin?.byteLength === catalog.length * DIMS) catalog.forEach((p, i) => {
+    const v = new Int8Array(bin, i * DIMS, DIMS);
+    if (v.some(x => x)) p.vec = v;
+  });
+  updated = data.updated || data.date;
+  applyLive(await store.get('live'));
+  return true;
+}
+// Superpose les articles trouvés en direct depuis l'app, tant que le robot n'est pas repassé.
+function applyLive(live) {
+  byId = new Map(catalog.map(p => [p.id, p]));
+  if (live && Date.parse(live.at) > Date.parse(updated) && Date.now() - Date.parse(live.at) < LIVE_MAX_AGE) {
+    for (const p of live.items) {
+      const known = byId.get(p.id);
+      if (known) Object.assign(known, p);
+      else { catalog.push(p); byId.set(p.id, p); }
+    }
+    updated = live.at;
+  }
+  marks = benchmarks(catalog);
+}
+const allowed = (rule, key) => rule.mode === 'only' ? rule.only.includes(key) : !rule.hidden.includes(key);
+function matches(p, s = settings) {
+  return p.discount >= s.min_discount && (!s.max_price || p.price <= s.max_price)
+    && (!s.sizes.length || p.sizes.some(z => s.sizes.includes(z))) && (!s.cats.length || s.cats.includes(p.category))
+    && (!s.eu_only || !SITE.get(p.source)?.from) && allowed(s.brands, p.brand) && allowed(s.shops, p.source);
+}
+const learn = () => { model = train([...swipes.values()]); };
+function saveSettings(change) {
+  settings = {...settings, ...change};
+  store.set('settings', settings);
+  queue = [];                    // la pile sera refaite avec les nouveaux critères
+}
+
+/* Découvrir */
+function fill() {
+  const items = catalog.filter(p => !swipes.has(p.id) && matches(p));
+  remaining = items.length;
+  queue = rank(items, model);
+  since = 0;
+}
+function chip(text, open, on) { return el('button', {class: on ? 'on' : '', onclick: open}, text); }
+const ruleLabel = (rule, one, many) => rule.mode === 'only' ? plural(rule.only.length, one, many)
+  : rule.hidden.length ? plural(rule.hidden.length, 'masquée', 'masquées') : 'toutes';
+function drawFilters() {
+  const s = settings;
+  $('#filters').replaceChildren(
+    chip(`Marques : ${ruleLabel(s.brands, 'choisie', 'choisies')}`, () => openPicker('brands'), s.brands.mode === 'only' || s.brands.hidden.length),
+    chip(s.cats.length ? s.cats.join(', ') : 'Toutes les pièces', () => location.hash = 'reglages', s.cats.length),
+    chip(s.sizes.length ? `Taille ${s.sizes.join(', ')}` : 'Toutes tailles', () => location.hash = 'reglages'),
+    chip(`Dès −${s.min_discount} %`, () => location.hash = 'reglages'),
+    chip(`Boutiques : ${ruleLabel(s.shops, 'choisie', 'choisies')}`, () => openPicker('shops'), s.shops.mode === 'only' || s.shops.hidden.length));
+}
+function draw() {
+  if (!queue.length) fill();
+  const deck = $('#deck');
+  $('#undo').disabled = !history.length;
+  $$('#actions [data-act], #info').forEach(b => b.disabled = !queue.length);
+  if (!queue.length) {
+    const narrow = catalog.some(p => !swipes.has(p.id));
+    deck.replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Tu as tout vu.'),
+      el('p', {}, narrow ? 'Cherche de nouveaux articles, ou élargis tes filtres.' : 'Reviens après la prochaine collecte.'),
+      el('button', {class: 'btn', onclick: update}, 'Mettre à jour'), el('a', {class: 'link', href: '#reglages'}, 'Modifier mes filtres')));
+    return;
+  }
+  // Garde la carte déjà affichée dessous : pas de clignotement entre deux swipes.
+  const ready = new Map([...deck.querySelectorAll('.card:not(.gone)')].map(c => [c.dataset.id, c]));
+  const [top, under] = queue.slice(0, 2).map(p => ready.get(p.id) || card(p));
+  for (const c of deck.querySelectorAll(':scope > :not(.gone)')) if (c !== top && c !== under) c.remove();
+  top.classList.add('settle'); top.id = 'top'; top.inert = false; top.style.transform = '';
+  if (under) { under.removeAttribute('id'); under.inert = true; deck.prepend(under); }
+  if (top.parentNode !== deck) deck.append(top);
+  if (queue[2]) new Image().src = photo(queue[2], 900).firstChild.src;
+}
+function card(p) {
+  const c = el('article', {class: 'card', 'data-id': p.id}, photo(p, 900),
+    el('div', {class: 'text'}, el('div', {class: 'big'}, p.brand || p.source), el('div', {class: 'name'}, p.title), price(p),
+      el('div', {class: 'where'}, `${[...p.sizes].sort(bySize).join(' · ')}  chez ${p.source}`)),
+    p.drop ? el('div', {class: 'tag new'}, 'Prix en baisse') : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
+    p.discovery ? el('div', {class: 'tag right'}, 'Découverte') : p.match != null && el('div', {class: 'tag right'}, `${p.match} % ton style`),
+    ...['like', 'nope', 'super'].map(k => el('div', {class: 'stamp ' + k}, el('span', {}, icon(k)))));
+  drag(c, p);
+  return c;
+}
+function drag(c, p) {
+  let x0, y0, dx = 0, dy = 0, t0, on = false;
+  const choice = () => dy < -90 && -dy > Math.abs(dx) ? 'super' : dx > 90 ? 'like' : dx < -90 ? 'nope' : null;
+  c.onpointerdown = e => {
+    if (c.id !== 'top' || e.button) return;
+    on = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; t0 = e.timeStamp;
+    c.setPointerCapture(e.pointerId); c.classList.remove('settle');
+  };
+  c.onpointermove = e => {
+    if (!on) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    c.style.transform = `translate(${dx}px,${Math.min(dy, 40)}px) rotate(${dx / 24}deg)`;
+    const up = dy < 0 && -dy > Math.abs(dx);
+    const power = {like: up ? 0 : dx / 110, nope: up ? 0 : -dx / 110, super: up ? -dy / 110 : 0};
+    for (const k in power) c.querySelector('.stamp.' + k).style.opacity = Math.max(0, Math.min(1, power[k]));
+  };
+  const back = () => { on = false; c.classList.add('settle'); c.style.transform = ''; c.querySelectorAll('.stamp').forEach(s => s.style.opacity = 0); };
+  c.onpointerup = e => {
+    if (!on) return;
+    on = false;
+    // Un geste court mais rapide compte aussi.
+    const fast = Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) / (e.timeStamp - t0) > .5;
+    const pick = choice() || (fast ? dx > 0 ? 'like' : 'nope' : null);
+    if (pick) return swipe(pick);
+    back();
+    if (Math.hypot(dx, dy) < 8) openProduct(p);
+  };
+  c.onpointercancel = back;
+}
+const record = (p, action) => ({id: p.id, action, at: Date.now(), product: {id: p.id, source: p.source, url: p.url, title: p.title, brand: p.brand,
+  category: p.category, image: p.image, price: p.price, old_price: p.old_price, discount: p.discount, look: p.look, vec: p.vec && Array.from(p.vec)}});
+function remember(p, action) {
+  const s = record(p, action);
+  swipes.set(p.id, s);
+  store.putSwipe(s).catch(() => toast('Mémoire de l\'appareil pleine : ce choix ne sera pas gardé.'));
+  badge();
+}
+function swipe(action) {
+  const c = $('#top');
+  if (!queue.length || !c) return;
+  const p = queue.shift();
+  history = [...history.slice(-49), p];
+  remember(p, action);
+  remaining--; since++;
+  c.removeAttribute('id'); c.classList.add('settle', 'gone'); c.inert = true;
+  c.querySelector('.stamp.' + action).style.opacity = 1;
+  c.style.transform = {like: 'translateX(130%) rotate(16deg)', nope: 'translateX(-130%) rotate(-16deg)', super: 'translateY(-125%)'}[action];
+  c.style.opacity = 0;
+  setTimeout(() => c.remove(), 350);
+  draw();
+  // Réapprend régulièrement ; la carte déjà visible reste en place, la suite est retriée.
+  if (since >= (swipes.size < 200 ? 5 : 15)) setTimeout(() => {
+    const wasLearning = !model;
+    learn();
+    const keep = queue.slice(0, 2), ids = new Set(keep.map(k => k.id));
+    fill();
+    queue = [...keep, ...queue.filter(q => !ids.has(q.id))];
+    if (wasLearning && model) toast('C\'est parti : les articles sont maintenant triés selon tes goûts.');
+  }, 380);
+  if (!model && swipes.size < MIN_SWIPES && swipes.size % 3 === 0) toast(`Encore ${MIN_SWIPES - swipes.size} swipes et je commence à cerner ton style.`, 2200);
+}
+function undo() {
+  const p = history.pop();
+  if (!p) return;
+  swipes.delete(p.id); store.deleteSwipe(p.id);
+  queue.unshift(p); remaining++;
+  badge(); draw();
+}
+
+/* Grilles */
+function tile(p, state, gone) {
+  return el('button', {class: 'item' + (gone ? ' gone' : ''), onclick: () => openProduct(p)}, photo(p, 400),
+    el('div', {class: 'text'}, el('strong', {}, p.brand || p.source), el('div', {class: 'name'}, p.title), price(p), state && el('div', {class: 'state'}, state)));
+}
+function showTop() {
+  const items = topDeals(catalog.filter(p => matches(p) && swipes.get(p.id)?.action !== 'nope'), marks, model ? p => score(model, p) : undefined);
+  $('#topGrid').replaceChildren(...items.map(p => tile(p, verdict(p)?.short)));
+  if (!items.length) $('#topGrid').append(el('p', {class: 'note'}, 'Aucune affaire avec tes filtres du moment.'));
+}
+// Avis sur le prix, fondé sur nos relevés et non sur le prix barré.
+function verdict(p) {
+  if (inflated(p)) return {short: 'Prix barré gonflé', long: `Méfiance : le prix barré était à ${money(p.ref)} quand on a commencé à suivre cet article.`, bad: true};
+  const u = usual(marks, p), gap = u && Math.round(100 * (1 - p.price / u));
+  if (gap >= 15) return {short: `${gap} % sous le prix habituel`, long: `Très bon prix : en promo, ${p.brand} se vend d'habitude autour de ${money(Math.round(u))} dans cette catégorie.`};
+  if (gap <= -25) return {long: `Plutôt cher : en promo, ${p.brand} se trouve d'habitude autour de ${money(Math.round(u))} dans cette catégorie.`};
+  return u ? {long: `Prix normal pour ${p.brand} en promo, autour de ${money(Math.round(u))}.`} : null;
+}
+const wordsOf = q => fold(q).split(/\s+/).filter(Boolean);
+function finds(p, words) {
+  const text = fold(`${p.brand} ${p.title} ${p.category} ${p.source} ${(p.look || []).join(' ')}`);
+  return words.every(w => text.includes(w));
+}
+const followed = f => { const words = wordsOf(f.q); return catalog.filter(p => matches(p) && (!f.cat || p.category === f.cat) && finds(p, words)); };
+const followName = f => [f.q, f.cat].filter(Boolean).join(' · ');
+const saveFollows = () => store.set('follows', follows).catch(() => {});
+function drawFollow() {
+  const q = $('#query').value.trim(), known = follows.find(f => fold(f.q) === fold(q) && f.cat === exploreCat), b = $('#follow');
+  b.hidden = !q && !exploreCat;
+  b.textContent = known ? 'Ne plus suivre cette recherche' : `Suivre « ${followName({q, cat: exploreCat})} »`;
+  b.onclick = () => {
+    follows = known ? follows.filter(f => f !== known) : [...follows, {q, cat: exploreCat, seen: results.map(p => p.id)}];
+    saveFollows(); drawFollow(); badge();
+    toast(known ? 'Recherche retirée.' : 'C\'est suivi. Les nouveaux articles apparaîtront dans Mes likes.');
+  };
+}
+// Baisses de prix sur les likes, et nouveautés des recherches suivies.
+function news() {
+  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && byId.get(s.id)?.price < s.product.price * .97);
+  return {drops, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
+}
+
+let results = [], shown = 0, exploreCat = '';
+function explore() {
+  $('#exploreCats').replaceChildren(...['', ...CATEGORIES].map(c => chip(c || 'Tout', () => { exploreCat = c; explore(); }, c === exploreCat)));
+  const words = wordsOf($('#query').value);
+  results = catalog.filter(p => matches(p) && (!exploreCat || p.category === exploreCat));
+  if (words.length) results = results.filter(p => finds(p, words));
+  drawFollow();
+  const by = $('#sort').value, taste = new Map();
+  if (by === 'gout' && model) for (const p of results) taste.set(p, score(model, p));
+  const order = {remise: (a, b) => b.discount - a.discount, prix: (a, b) => a.price - b.price, neuf: (a, b) => (b.since || '').localeCompare(a.since || '') || b.discount - a.discount,
+    gout: model ? (a, b) => taste.get(b) - taste.get(a) : (a, b) => b.discount - a.discount}[by];
+  results = [...results].sort(order);
+  $('#exploreCount').textContent = results.length ? plural(results.length, 'article', 'articles') : 'Aucun article. Essaie un autre mot ou élargis tes filtres.';
+  $('#exploreGrid').replaceChildren(); shown = 0;
+  more();
+}
+function more() {
+  if (shown >= results.length || $('#explorer').hidden) return;
+  $('#exploreGrid').append(...results.slice(shown, shown + PAGE).map(p => tile(p)));
+  shown += PAGE;
+  // L'observateur ne prévient qu'aux changements : on complète si le bas reste visible.
+  requestAnimationFrame(() => { if ($('#more').getBoundingClientRect().top < innerHeight + 600) more(); });
+}
+function showLikes() {
+  const items = [...swipes.values()].filter(s => s.action !== 'nope').sort((a, b) => b.at - a.at);
+  const tastes = topTastes(model);
+  $('#tastes').textContent = !items.length ? 'Swipe à droite ce qui te plaît, tu le retrouveras ici.'
+    : tastes.length ? `Ton style, pour l'instant : ${tastes.join(', ')}.` : 'Continue à swiper pour que ton style se dessine.';
+  const {fresh} = news();
+  $('#news').replaceChildren(...(follows.length ? [el('h2', {}, 'Recherches suivies'), ...follows.map((f, i) => el('div', {class: 'follow'},
+    el('button', {onclick: () => {
+      f.seen = followed(f).map(p => p.id); saveFollows();
+      $('#query').value = f.q; exploreCat = f.cat; $('#sort').value = 'neuf'; location.hash = 'explorer';
+    }}, followName(f)), fresh[i] ? el('small', {}, plural(fresh[i], 'nouveau', 'nouveaux')) : null,
+    el('button', {class: 'close', 'aria-label': `Ne plus suivre ${followName(f)}`, onclick: () => { follows = follows.filter(x => x !== f); saveFollows(); refreshView(); }}, icon('nope'))))] : []));
+  // Les baisses d'abord.
+  const drop = s => byId.get(s.id)?.price < s.product.price * .97;
+  items.sort((a, b) => drop(b) - drop(a));
+  $('#likesGrid').replaceChildren(...items.map(s => {
+    const now = byId.get(s.id), star = s.action === 'super' ? 'Coup de cœur' : '';
+    if (!now) return tile(s.product, catalog.length ? 'Plus en promo ou épuisé' : star, !!catalog.length);
+    const better = drop(s);
+    return tile(now, better ? `Baisse : était à ${money(s.product.price)}` : star);
+  }));
+}
+
+/* Fiche */
+function openProduct(p) {
+  const opinion = verdict(p), {same, similar} = lookalikes(p, catalog.filter(q => swipes.get(q.id)?.action !== 'nope' && (q.brand === p.brand || matches(q))));
+  const strip = (title, list, state) => list.length > 0 && el('section', {}, el('h2', {style: 'font-size:21px;padding:20px 0 10px'}, title), el('div', {class: 'strip'}, ...list.map(q => tile(q, state(q)))));
+  const site = SITE.get(p.source), liked = swipes.get(p.id)?.action, wanted = p.sizes.filter(z => settings.sizes.includes(z));
+  const stock = el('span', {}, 'Vérification…'), text = el('p', {}, 'Chargement…');
+  const row = (a, b) => el('li', {}, el('span', {}, a), b instanceof Node ? b : el('span', {}, b));
+  const choose = action => {
+    $('#product').close();
+    if (queue[0]?.id === p.id && !$('#decouvrir').hidden) return swipe(action);
+    remember(p, action); queue = queue.filter(q => q.id !== p.id); refreshView();
+    toast(action === 'nope' ? 'Noté, tu ne le reverras plus.' : 'Ajouté à tes likes.');
+  };
+  $('#productBody').replaceChildren(
+    el('button', {class: 'close', 'aria-label': 'Fermer', onclick: () => $('#product').close()}, icon('nope')), photo(p, 1000),
+    el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand || p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
+      opinion && el('p', {class: opinion.bad ? 'bad' : opinion.short ? 'ok' : 'note'}, opinion.long),
+      el('ul', {}, row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
+        row('Tu économises', money(p.old_price - p.price)),
+        p.hist?.length > 1 && row('Évolution du prix', p.hist.slice(-3).map(([d, x]) => ` le ${new Date(d).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'})}`).join(', puis ')),
+        p.look?.length && row('Vu sur la photo', p.look.join(', ')),
+        row('Vendu par', p.source + (site?.from ? ` (${site.from})` : ''))),
+      site?.from && el('p', {class: 'note'}, p.price <= 150 ? 'Hors Union européenne : compte un droit de douane de 3 € par type d\'article, plus de petits frais de traitement. Certaines boutiques les incluent déjà.'
+        : 'Hors Union européenne : au-dessus de 150 €, des droits de douane s\'ajoutent. Vérifie au paiement si la boutique les inclut.'),
+      strip('Le même, ailleurs', same, q => `Chez ${q.source}`), strip('Dans le même style', similar, () => null),
+      el('details', {}, el('summary', {}, 'Description de la boutique'), text),
+      p.brand && el('button', {class: 'link', onclick: () => {
+        const b = settings.brands;
+        saveSettings({brands: {...b, hidden: [...new Set([...b.hidden, p.brand])], only: b.only.filter(x => x !== p.brand)}});
+        $('#product').close(); refreshView(); toast(`${p.brand} ne s'affichera plus.`);
+      }}, `Ne plus voir ${p.brand}`)),
+    el('div', {class: 'buy'}, el('a', {class: 'btn', href: safe(p.url), target: '_blank', rel: 'noopener'}, `Voir chez ${p.source}`),
+      el('button', {class: 'btn alt', 'aria-pressed': liked && liked !== 'nope' ? 'true' : 'false', onclick: () => choose(liked && liked !== 'nope' ? 'nope' : 'like')}, liked && liked !== 'nope' ? 'Retirer' : 'J\'aime'),
+      navigator.share && el('button', {class: 'btn alt', onclick: () => navigator.share({title: ` ${p.title}`.trim(), text: ` ${p.title}, ${money(p.price)} au lieu de ${money(p.old_price)}`, url: safe(p.url)}).catch(() => {})}, 'Partager')));
+  if (!$('#product').open) $('#product').showModal();
+  $('#productBody').scrollTop = 0;
+  check(p, site, wanted, stock, text);
+}
+// Demande à la boutique le prix et le stock du moment, dans tes tailles.
+async function check(p, site, wanted, stock, text) {
+  try {
+    if (!site) throw Error();
+    const d = await details(site.host, p);
+    if (!d) throw Error();
+    const html = d.description?.html || '';
+    text.textContent = new DOMParser().parseFromString(html.replace(/<(br|\/p|\/li|\/div)[^>]*>/gi, '\n'), 'text/html').body.textContent.replace(/\n\s*\n+/g, '\n').trim() || 'Pas de description.';
+    const option = d.options?.find(o => /size|taille|taglia|größe|talla|storlek/i.test(o.name));
+    const labels = option?.values.map(v => v.label).filter(l => normalizeSize(l, p.category).some(z => wanted.includes(z))) || [];
+    const variants = labels.length ? await Promise.all(labels.slice(0, 4).map(label => details(site.host, p, {name: option.name, label}).then(x => x?.variants?.[0]))) : d.variants;
+    const inStock = variants.filter(v => v?.availability?.available);
+    if (!inStock.length) { stock.textContent = 'Épuisé à l\'instant'; stock.className = 'bad'; return; }
+    const now = Math.min(...inStock.map(v => v.price.amount)) / 100;
+    stock.textContent = Math.abs(now - p.price) < 1 ? 'Oui, vérifié à l\'instant' : `Oui, à ${money(now)} maintenant`; stock.className = 'ok';
+  } catch {
+    stock.textContent = 'À vérifier sur le site';
+    if (text.textContent === 'Chargement…') text.textContent = 'Description indisponible.';
+  }
+}
+
+/* Choix des marques et des boutiques */
+let picking = 'brands';
+const PICK = {
+  brands: {title: 'Marques', key: 'brand', search: 'Chercher une marque', none: 'Sans marque indiquée', unit: ['marque', 'marques']},
+  shops: {title: 'Boutiques', key: 'source', search: 'Chercher une boutique', unit: ['boutique', 'boutiques']},
+};
+function openPicker(kind) {
+  $('#menu').close(); picking = kind;
+  $('#pickerTitle').textContent = PICK[kind].title;
+  $('#pickerQuery').value = ''; $('#pickerQuery').placeholder = PICK[kind].search;
+  drawPicker();
+  $('#picker').showModal();
+  $('#pickerList').scrollTop = 0;
+}
+function drawPicker() {
+  const {key, none} = PICK[picking], rule = settings[picking], only = rule.mode === 'only';
+  $$('#picker [data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === rule.mode));
+  $('#pickerHelp').textContent = only ? 'Seules celles que tu actives s\'affichent.' : 'Tout s\'affiche, y compris les nouvelles. Désactive celles que tu ne veux plus voir.';
+  // Compte selon les autres filtres, pour que les chiffres disent ce que tu verras vraiment.
+  const open = {...settings, [picking]: DEFAULTS[picking]}, counts = new Map();
+  if (picking === 'shops') SITES.forEach(([name]) => counts.set(name, 0));
+  for (const p of catalog) counts.set(p[key], (counts.get(p[key]) || 0) + (matches(p, open) ? 1 : 0));
+  for (const k of [...rule.only, ...rule.hidden]) if (!counts.has(k)) counts.set(k, 0);
+  const q = fold($('#pickerQuery').value.trim());
+  const rows = [...counts].filter(([name, n]) => (n || rule.only.includes(name) || rule.hidden.includes(name) || q || picking === 'shops') && (!q || fold(name || none).includes(q)))
+    .sort((a, b) => (only ? rule.only.includes(b[0]) - rule.only.includes(a[0]) : 0) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  $('#pickerList').replaceChildren(...rows.map(([name, n]) => {
+    const box = el('input', {type: 'checkbox', class: 'switch'});
+    box.checked = allowed(rule, name);
+    box.onchange = () => {
+      const r = settings[picking], list = r.mode === 'only' ? 'only' : 'hidden', add = r.mode === 'only' === box.checked;
+      saveSettings({[picking]: {...r, [list]: add ? [...r[list], name] : r[list].filter(x => x !== name)}});
+      pickerFoot();
+    };
+    return el('label', {class: 'row'}, el('span', {}, name || none), el('small', {}, count(n)), box);
+  }));
+  if (!rows.length) $('#pickerList').append(el('p', {class: 'note'}, 'Rien à ce nom.'));
+  pickerFoot();
+}
+function pickerFoot() {
+  const n = catalog.filter(p => matches(p)).length, r = settings[picking], size = r.mode === 'only' ? r.only.length : r.hidden.length;
+  $('#pickerDone').textContent = n ? `Voir ${plural(n, 'article', 'articles')}` : 'Aucun article'; $('#pickerDone').disabled = !n;
+  $('#pickerReset').textContent = r.mode === 'only' ? 'Tout désactiver' : 'Tout réactiver'; $('#pickerReset').hidden = !size;
+}
+
+/* Réglages */
+function toggles(box, values, current, save) {
+  $(box).replaceChildren(...values.map(v => {
+    const b = el('button', {'aria-pressed': String(current.includes(v))}, v);
+    b.onclick = () => {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', on);
+      save(values.filter(x => [...$(box).children].find(c => c.textContent === x).getAttribute('aria-pressed') === 'true'));
+    };
+    return b;
+  }));
+}
+function showSettings() {
+  const s = settings;
+  toggles('#sizes', LETTER_SIZES.slice(1, 7), s.sizes, sizes => saveSettings({sizes}));
+  toggles('#cats', CATEGORIES, s.cats, cats => saveSettings({cats}));
+  $('#mini').value = s.min_discount; $('#miniOut').textContent = `−${s.min_discount} %`;
+  $('#maxi').value = s.max_price ?? ''; $('#euOnly').checked = s.eu_only;
+  $('#brandsLabel').textContent = ruleLabel(s.brands, 'choisie', 'choisies'); $('#shopsLabel').textContent = ruleLabel(s.shops, 'choisie', 'choisies');
+  const read = catalog.filter(p => p.vec).length;
+  $('#about').textContent = `${count(catalog.length)} articles dans ${SITES.length} boutiques, mis à jour ${when(updated)}. `
+    + (read ? `${Math.round(100 * read / catalog.length)} % des photos analysées. ` : '') + `${plural(swipes.size, 'swipe', 'swipes')} sur cet appareil.`;
+}
+
+/* Mise à jour depuis l'app */
+async function update() {
+  if (updating) { updating.abort(); return; }
+  updating = new AbortController();
+  $('#menu').close();
+  document.body.classList.add('updating');
+  $('#refreshBtn').setAttribute('aria-label', 'Arrêter la mise à jour');
+  const before = new Map(catalog.map(p => [p.id, p.price]));
+  const sites = SITES.filter(([name]) => allowed(settings.shops, name) && (!settings.eu_only || !SITE.get(name).from));
+  try {
+    toast(`Je demande leurs promos à ${plural(sites.length, 'boutique', 'boutiques')}…`, 6e4);
+    await loadCatalog().catch(() => {});       // d'abord la dernière collecte du robot
+    const found = await collectAll(sites, {parallel: 30, pages: 1, pause: 250, queries: LIVE_QUERIES, signal: updating.signal, onProgress: (r, n) => {
+      $('#progress').style.transform = `scaleX(${n / sites.length})`;
+      toast(`${n} boutiques sur ${sites.length}`, 6e4);
+    }});
+    const stopped = updating.signal.aborted, failed = found.filter(r => r.error).length;
+    if (!stopped && failed === sites.length) throw Error('aucune boutique joignable');
+    const today = localDate(), previous = await store.get('live');
+    const items = finish(found.flatMap(r => r.items)).map(p => {
+      const known = byId.get(p.id);
+      return known ? {...p, title: known.title, brand: known.brand, category: known.category, since: known.since, seen: today, drop: null, ...memory(p, known, today)}
+        : {...p, since: today, seen: today, ...memory(p, null, today)};
+    });
+    const kept = previous && Date.parse(previous.at) >= Date.parse(updated) ? previous.items : [];
+    const live = {at: new Date().toISOString(), items: [...new Map([...kept, ...items].map(p => [p.id, p])).values()]};
+    await store.set('live', live).catch(() => {});
+    applyLive(live);
+    const good = catalog.filter(p => matches(p) && !swipes.has(p.id));
+    const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => before.get(p.id) > p.price).length;
+    queue = []; refreshView();
+    toast((stopped ? 'Arrêté. ' : 'À jour. ') + (fresh || cheaper
+      ? [fresh && plural(fresh, 'nouvel article', 'nouveaux articles'), cheaper && plural(cheaper, 'baisse de prix', 'baisses de prix')].filter(Boolean).join(' et ') + ' pour toi.'
+      : 'Rien de nouveau pour l\'instant.') + (failed && !stopped ? ` ${plural(failed, 'boutique n\'a pas répondu', 'boutiques n\'ont pas répondu')}.` : ''), 5000);
+  } catch {
+    toast('Mise à jour impossible. Vérifie ta connexion et réessaie.', 5000);
+  } finally {
+    updating = null;
+    document.body.classList.remove('updating');
+    $('#progress').style.transform = 'scaleX(0)';
+    $('#refreshBtn').setAttribute('aria-label', 'Mettre à jour les articles');
+  }
+}
+
+/* Navigation */
+const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings};
+const current = () => VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'decouvrir';
+function refreshView() { badge(); if (catalog.length || current() !== 'decouvrir') VIEWS[current()](); }
+function route() {
+  const name = current();
+  $$('dialog[open]').forEach(d => d.close());
+  for (const v in VIEWS) $('#' + v).hidden = v !== name;
+  $$('header a, #menu nav a').forEach(a => a.hash === '#' + name && a.id !== 'logo' ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  scrollTo(0, 0);
+  refreshView();
+}
+function badge() {
+  if (!catalog.length) return;
+  const {drops, fresh} = news(), n = drops.length + fresh.reduce((a, b) => a + b, 0);
+  $('#likesCount').textContent = n > 99 ? '99+' : n; $('#likesCount').hidden = !n;
+}
+function bind() {
+  addEventListener('hashchange', route);
+  $('#menuBtn').onclick = () => { $('#freshness').textContent = `Articles mis à jour ${when(updated)}.`; $('#menu').showModal(); };
+  $('#refreshBtn').onclick = $('#menuRefresh').onclick = update;
+  $$('[data-open]').forEach(b => b.onclick = () => openPicker(b.dataset.open));
+  $$('dialog').forEach(d => {
+    d.addEventListener('click', e => { if (e.target === d || e.target.closest('.close') || e.target.closest('#menu nav a')) d.close(); });
+  });
+  $('#picker').addEventListener('close', refreshView);
+  $('#pickerDone').onclick = () => { $('#picker').close(); refreshView(); };
+  $('#pickerQuery').oninput = drawPicker;
+  $$('#picker [data-mode]').forEach(b => b.onclick = () => { saveSettings({[picking]: {...settings[picking], mode: b.dataset.mode}}); drawPicker(); });
+  $('#pickerReset').onclick = () => { const r = settings[picking]; saveSettings({[picking]: {...r, [r.mode === 'only' ? 'only' : 'hidden']: []}}); drawPicker(); };
+  $$('[data-act]').forEach(b => b.onclick = () => swipe(b.dataset.act));
+  $('#undo').onclick = undo;
+  $('#info').onclick = () => queue[0] && openProduct(queue[0]);
+  let typing;
+  $('#query').oninput = () => { clearTimeout(typing); typing = setTimeout(explore, 150); };
+  $('#sort').onchange = explore;
+  $('#searchBtn').onclick = () => setTimeout(() => $('#query').focus());
+  new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }, {rootMargin: '600px'}).observe($('#more'));
+  $('#mini').oninput = e => { $('#miniOut').textContent = `−${e.target.value} %`; };
+  $('#mini').onchange = e => saveSettings({min_discount: +e.target.value});
+  $('#maxi').onchange = e => saveSettings({max_price: +e.target.value > 0 ? +e.target.value : null});
+  $('#euOnly').onchange = e => saveSettings({eu_only: e.target.checked});
+  addEventListener('keydown', e => {
+    if ($('#decouvrir').hidden || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const act = {ArrowRight: 'like', ArrowLeft: 'nope', ArrowUp: 'super'}[e.key];
+    if (act) { e.preventDefault(); swipe(act); }
+    else if (e.key === 'Backspace') undo();
+  });
+  // Sauvegarde : pour changer de téléphone sans perdre ses goûts.
+  $('#export').onclick = () => {
+    const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify({settings, follows, swipes: Object.fromEntries(swipes)})], {type: 'application/json'})), download: 'demarque-sauvegarde.json'});
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('#import').onchange = async e => {
+    try {
+      const data = JSON.parse(await e.target.files[0].text()), list = Object.entries(data.swipes);
+      const valid = Array.isArray(data.settings.sizes) && list.every(([, s]) => ['like', 'nope', 'super'].includes(s.action) && typeof s.product.title === 'string');
+      if (!valid) throw Error();
+      for (const [id, s] of list) { const full = {...s, id}; swipes.set(id, full); await store.putSwipe(full); }
+      saveSettings({...DEFAULTS, ...data.settings});
+      if (Array.isArray(data.follows)) { follows = data.follows; saveFollows(); }
+      learn(); refreshView();
+      toast(`${plural(list.length, 'swipe restauré', 'swipes restaurés')}.`);
+    } catch { toast('Ce fichier n\'est pas une sauvegarde Démarque.'); }
+    e.target.value = '';
+  };
+  // App rouverte après une pause : reprend la dernière collecte du robot.
+  let left = Date.now();
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { left = Date.now(); return; }
+    if (Date.now() - left > 30 * 6e4 && !updating && await loadCatalog().catch(() => false)) { queue = []; refreshView(); }
+  });
+}
+
+/* Démarrage */
+$('#deck').append(el('div', {class: 'card skeleton', id: 'top'}));
+bind();
+try {
+  await store.open();
+  settings = {...DEFAULTS, ...await store.get('settings')};
+  follows = await store.get('follows') || [];
+  swipes = new Map((await store.swipes()).map(s => [s.id, s]));
+  navigator.storage?.persist?.();
+} catch { toast('Navigation privée : tes choix ne seront pas gardés.'); }
+route();
+try {
+  await loadCatalog();
+  // Complète les anciens swipes avec l'analyse de leur photo, dès qu'elle est disponible.
+  for (const s of swipes.values()) {
+    const now = byId.get(s.id);
+    if (now?.vec && !s.product.vec) { s.product.vec = Array.from(now.vec); s.product.look = now.look; store.putSwipe(s); }
+  }
+  learn();
+  $('#deck').replaceChildren();
+  refreshView();
+} catch (e) {
+  console.error(e);
+  $('#deck').replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Articles injoignables.'), el('p', {}, 'Vérifie ta connexion, puis réessaie.'),
+    el('button', {class: 'btn', onclick: () => location.reload()}, 'Réessayer')));
+}

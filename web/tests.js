@@ -1,0 +1,123 @@
+// Tests hors ligne, sur des cas réels rencontrés dans les boutiques.
+// Lancés par le robot (node --test) avant chaque collecte ; utilisables aussi dans un navigateur.
+import {findBrand, findCategory, finish, isMenswear, merge, normalizeSize, parse} from './catalog.js';
+import {benchmarks, dealScore, inflated, lookalikes, topDeals} from './deals.js';
+import {features, rank, score, seeded, topTastes, train} from './taste.js';
+import {compress, dot, principalAxes, unit} from './vision.js';
+
+const same = (got, want, about) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${about} : ${JSON.stringify(got)} au lieu de ${JSON.stringify(want)}`);
+};
+const cols = (...titles) => titles.map(title => ({title, handle: title.toLowerCase().replace(/\W+/g, '-')}));
+const product = (o = {}) => ({
+  id: 'gid://shopify/Product/7', title: 'Wool Jacket', url: 'https://x.fr/products/herno-wool-jacket', tags: ['Men'], collections: [],
+  media: [{url: 'https://cdn.shopify.com/a.jpg'}], variants: [
+    {price: {amount: 5000, currency: 'EUR'}, list_price: {amount: 20000}, availability: {available: true}, options: [{name: 'Size', label: 'Medium'}]},
+    {price: {amount: 5000, currency: 'EUR'}, list_price: {amount: 20000}, availability: {available: false}, options: [{name: 'Size', label: 'Large'}]}], ...o});
+
+export const TESTS = {
+  'tailles'() {
+    for (const [label, category, want] of [['Medium', '', 'M'], ['50 IT', 'Vestes', 'L'], ['50 INFORMATIQUE', 'Shorts', 'L'], ['W32/L34', 'Jeans', 'M'],
+      ['L32/W36', 'Pantalons', 'L'], ['32x34', 'Jeans', 'M'], ['3032', 'Pantalons', 'S'], ['36W/32L', 'Pantalons', 'L'], ['34 Inch Waist', 'Pantalons', 'L'],
+      ['Très petit', 'Vestes', 'XS'], ['Grand', 'Jeans', 'L'], ['3 (M)', 'Chemises', 'M'], ['XL (44)', 'Vestes', 'XL'], ['L/50', 'Pantalons', 'L'],
+      ['L / BLACK', 'Vestes', 'L'], ['2 JP', 'Chemises', 'M'], ['3', 'Mailles', 'L'], ['MD', 'Vestes', 'M'], ['2XL', '', 'XXL'], ['TG', '', 'XL'],
+      ['40', 'Chemises', 'M'], ['40', 'Vestes', 'L'], ['30/34/MAHOGANY BROWN', 'Pantalons', 'S'], ['W30XL32/BROWN', 'Jeans', 'S'], ['32 POUCES', 'Pantalons', 'M'],
+      ['28S', 'Jeans', 'S'], ['38R', 'Vestes', 'M'], ['5XL', '', '5XL'], ['TU', '', 'TU']])
+      same(normalizeSize(label, category), [want], `${label} ${category}`);
+    same(normalizeSize('S/M'), ['S', 'M'], 'S/M');
+  },
+  'marques'() {
+    for (const [title, tags, titles, options, want] of [
+      ['Giacca in lana', [], ['Uomo'], {handle: 'stone-island_giacca-in-lana_nero'}, 'Stone Island'],
+      ['Spiral Logo Hoodie Black', ['color-black'], ['Liberaiders', 'Hommes'], {handle: 'liberaiders-spiral-logo-hoodie'}, 'Liberaiders'],
+      ['logo-print hoodie', ['men', 'stockholm-surfboard-club'], ['Sale'], {handle: 'stockholm-surfboard-club-logo-print'}, 'Stockholm Surfboard Club'],
+      ['Sweat Chenille', ['BR_UNIFORM EXPERIMENT'], ['Homme'], {}, 'Uniform Experiment'],
+      ['Logo Hoodie', ['Men'], ['Men'], {handle: 'overkill-logo-hoodie', source: 'Overkill'}, 'Overkill'],
+      ['Chino vert', [], ['Vêtements'], {}, ''],
+      ['Nike Jordan x Awake NY Track Jacket', [], [], {}, 'Jordan'],
+      ['Black Wool Jacket', ['black'], ['Black'], {handle: 'black-wool-jacket'}, ''],
+      ['NN.07 Holiday Shorts', [], [], {}, 'NN07']])
+      same(findBrand(title, tags, cols(...titles), options), want, title);
+  },
+  'catégories'() {
+    for (const [title, want] of [['Sweat Shorts Black', 'Shorts'], ['Whitsome Shirt Jac Wall', 'Vestes'], ['Wool Overshirt', 'Vestes'], ['Classic Leather Belt', null],
+      ['Suede Sneakers', null], ['Felpa con cappuccio', 'Sweats'], ['Pantalone in lana', 'Pantalons'], ['Rugby Polo Shirt', 'Polos'], ['Boxy Tee', 'T-shirts'],
+      ['Doudoune légère', 'Vestes'], ['Wide Leg Jeans', 'Jeans'], ['Merino Cardigan', 'Mailles'], ['Signature Rib Vest - Black', 'T-shirts'], ['Down Vest Navy', 'Vestes']])
+      same(findCategory(title, '', [], []), want, title);
+  },
+  'genre'() {
+    same(isMenswear('Wool coat', ['Women'], cols('Men sale')), false, 'le tag prime sur la collection');
+    same(isMenswear('Wool coat', [], cols('Men sale')), true, 'collection homme');
+    same(isMenswear('Wool coat', [], []), false, 'sans indication');
+    same(isMenswear('Wool coat', [], [], true), true, 'boutique homme');
+  },
+  'lecture d\'un produit'() {
+    const p = parse('Test', product());
+    same([p.price, p.old_price, p.discount, p.sizes, p.brand, p.category], [50, 200, 75, ['M'], 'Herno', 'Vestes'], 'champs');
+    same(parse('Test', product({title: 'Kids Wool Jacket'})), null, 'enfant');
+    same(parse('Test', product({title: 'Wmns Wool Jacket'})), null, 'femme');
+    const v = product().variants[0];
+    same(parse('Test', product({variants: [{...v, price: {amount: 5000, currency: 'USD'}}]})), null, 'autre devise');
+    same(parse('Test', product({variants: [{...v, list_price: {amount: 6000}}]})), null, 'petite remise');
+  },
+  'mémoire d\'un jour à l\'autre'() {
+    const item = {id: 'A:1', source: 'A', title: 'Veste', brand: 'Herno', price: 80, old_price: 250, sizes: ['M'], labels: ['x']};
+    const old = [{...item, price: 100, old_price: 200, since: '2026-12-01', seen: '2026-12-23', low: 90}, {id: 'B:1', source: 'B', title: 'Pull', price: 10, seen: '2026-12-23'},
+      {id: 'B:2', source: 'B', title: 'Vieux', price: 10, seen: '2026-12-20'}, {id: 'A:9', source: 'A', title: 'Vendu', price: 1, seen: '2026-12-23'}];
+    const out = merge(old, [{source: 'A', items: [item], error: null}, {source: 'B', items: [], error: 'HTTP 429'}], '2026-12-24');
+    same(out.map(p => p.id).sort(), ['A:1', 'B:1'], 'vendu retiré, boutique en panne gardée un jour');
+    const a = out.find(p => p.id === 'A:1');
+    same([a.since, a.low, a.drop, 'labels' in a], ['2026-12-01', 80, 100, false], 'dates et prix');
+    same([a.hist, a.ref, inflated(a)], [[['2026-12-01', 100], ['2026-12-24', 80]], 200, true], 'historique et prix barré relevé');
+    const [later] = merge([a], [{source: 'A', items: [item], error: null}], '2027-01-05').filter(p => p.id === 'A:1');
+    same([later.drop ?? null, later.hist.length], [null, 2], 'la baisse n\'est plus signalée après une semaine');
+  },
+  'marques unifiées'() {
+    const p = (brand, title, handle = '') => ({brand, title, labels: [handle]});
+    const out = finish([p('Foobar', 'a'), p('Foobar', 'b'), p('FOOBAR', 'c'), p('', 'Foobar Tee'), p('', 'Tee', 'foobar-tee')]);
+    same(out.map(x => x.brand), Array(5).fill('Foobar'), 'écriture et déduction');
+  },
+  'bonnes affaires'() {
+    const p = (i, brand, price, old_price, more) => ({id: i, brand, source: 'S' + i, category: 'Vestes', price, old_price, discount: Math.round(100 - 100 * price / old_price), ...more});
+    const peers = [100, 110, 120, 130, 140, 150, 160].map((x, i) => p(i, 'Herno', x, 300));
+    const marks = benchmarks(peers), good = p(20, 'Herno', 50, 100), fake = p(21, 'Herno', 130, 1300);
+    same(marks.get('Herno|Vestes'), 130, 'médiane');
+    if (!(dealScore(marks, good) > dealScore(marks, fake))) throw Error('un vrai petit prix doit battre un prix barré énorme');
+    same(topDeals([...peers, good], marks).map(x => x.brand).length, 2, 'deux par marque');
+    same(topDeals([p(1, 'A', 10, 100, {ref: 20})], marks), [], 'prix barré gonflé écarté');
+    const v = Array.from({length: 64}, (_, i) => i ? 0 : 127), w = v.map((_, i) => i === 1 ? 127 : 0);
+    const near = lookalikes({...good, vec: v}, [p(30, 'Herno', 40, 100, {vec: v}), p(31, 'Autre', 40, 100, {vec: v}), p(32, 'Herno', 40, 100, {vec: w})]);
+    same([near.same.map(x => x.id), near.similar.map(x => x.id)], [[30], [31]], 'même article et similaires');
+  },
+  'axes d\'image'() {
+    const rng = seeded(3), list = Array.from({length: 300}, () => {
+      const a = rng() - .5, b = rng() - .5;
+      return unit([a * 4, b * 2, .3 + a, rng() * .01, rng() * .01, 1]);
+    });
+    const {mean, axes} = principalAxes(list, 2, 40);
+    if (Math.abs(dot(axes[0], axes[1])) > 1e-4 || Math.abs(dot(axes[0], axes[0]) - 1) > 1e-4) throw Error('axes non orthonormés');
+    if (Math.abs(axes[0][0]) < .7) throw Error('le premier axe ne suit pas la plus grande variation');
+    const c = compress(list[0], {mean, axes});
+    if (Math.abs(Math.hypot(...c) - 127) > 2) throw Error('longueur perdue');
+  },
+  'goût appris sur les images seules'() {
+    const rng = seeded(7), axis = unit(Array.from({length: 64}, () => rng() - .5));
+    const items = Array.from({length: 600}, (_, i) => {
+      const v = unit(Array.from({length: 64}, (_, k) => rng() - .5 + (i % 3 ? -1 : 1) * axis[k] * 1.2));
+      return {id: i, liked: i % 3 === 0, source: 'X', category: 'Vestes', brand: '', title: '', price: 100, discount: 60, vec: Array.from(v, x => Math.round(127 * x))};
+    });
+    const w = train(items.slice(0, 60).map((product, at) => ({product, at, action: product.liked ? 'like' : 'nope'})));
+    const right = items.slice(60).filter(p => score(w, p) > .5 === p.liked).length / 540;
+    if (right < .9) throw Error(`seulement ${right} de bonnes réponses`);
+  },
+  'classement varié'() {
+    const items = Array.from({length: 60}, (_, i) => ({id: i, source: 'S' + i % 5, brand: 'B' + i % 6, category: 'C' + i % 4, title: 't', price: 50, discount: 60}));
+    const out = rank(items, null, 30, seeded(2));
+    same(out.length, 30, 'longueur');
+    same(new Set(out.map(p => p.id)).size, 30, 'sans doublon');
+    for (let i = 1; i < 30; i++) if (out[i].brand === out[i - 1].brand) throw Error('deux fois la même marque de suite');
+    same(train([{product: items[0], action: 'like'}]), null, 'trop peu de swipes');
+    same(topTastes({'marque:Herno': 2, v1: 9, 'look:noir': 1, 'cat:Jeans': -1}), ['Herno', 'noir'], 'goûts affichés');
+    same(features({title: 'A', category: 'c', source: 's', price: 1, discount: 50}).biais, 1, 'ancien swipe sans image');
+  },
+};
