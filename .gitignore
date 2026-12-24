@@ -1,2 +1,6 @@
-__pycache__/
+node_modules/
+.cache/
 .claude/
+__pycache__/
+web/products.json
+web/vectors.bin
