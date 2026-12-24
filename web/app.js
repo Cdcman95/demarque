@@ -36,17 +36,19 @@ const safe = u => /^https:\/\//.test(u) ? u : '#';
 const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const bySize = (a, b) => (LETTER_SIZES.indexOf(a) + 1 || 99) - (LETTER_SIZES.indexOf(b) + 1 || 99);
 const localDate = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-function photo(p, width) {
-  let src = safe(p.image);
+function photoUrl(p, width) {
   try {
     const u = new URL(p.image);
-    if (u.hostname === 'cdn.shopify.com' || u.pathname.includes('/cdn/shop/')) { u.searchParams.set('width', width); src = u.href; }
+    if (u.hostname === 'cdn.shopify.com' || u.pathname.includes('/cdn/shop/')) { u.searchParams.set('width', width); return safe(u.href); }
   } catch {}
+  return safe(p.image);
+}
+function photo(p, width) {
   const box = el('div', {class: 'photo'});
   const img = el('img', {alt: `${p.brand} ${p.title}`.trim(), draggable: 'false', loading: width < 600 ? 'lazy' : 'eager', decoding: 'async'});
-  img.onload = () => img.classList.add('ready');
+  img.onload = () => { box.style.setProperty('--r', img.naturalWidth / img.naturalHeight || 1); img.classList.add('ready'); };
   img.onerror = () => { box.classList.add('broken'); };
-  img.src = src;
+  img.src = photoUrl(p, width);
   box.append(img);
   return box;
 }
@@ -171,7 +173,10 @@ function draw() {
   if (!queue.length) fill();
   const deck = $('#deck');
   $('#undo').disabled = !history.length;
+  $('#actions').hidden = !queue.length && !history.length;
   $$('#actions [data-act], #info').forEach(b => b.disabled = !queue.length);
+  const brand = queue[0]?.brand;
+  $('#hide').disabled = !brand; $('#hide').setAttribute('aria-label', brand ? `Masquer ${brand}` : 'Masquer la marque'); $('#hide').title = brand ? `Masquer ${brand}` : '';
   if (!queue.length) {
     const narrow = catalog.some(p => !swipes.has(p.id));
     deck.replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Tu as tout vu.'),
@@ -186,17 +191,38 @@ function draw() {
   top.classList.add('settle'); top.id = 'top'; top.inert = false; top.style.transform = '';
   if (under) { under.removeAttribute('id'); under.inert = true; deck.prepend(under); }
   if (top.parentNode !== deck) deck.append(top);
-  if (queue[2]) new Image().src = photo(queue[2], 900).firstChild.src;
+  if (queue[2]) new Image().src = photoUrl(queue[2], 1080);
+}
+// Prolonge le fond de la photo jusqu'aux bords de l'écran : sa couleur si le fond est uni, un flou sinon.
+function extend(box, p) {
+  const mini = el('img', {class: 'backdrop', crossorigin: 'anonymous', alt: '', draggable: 'false'});
+  mini.onload = () => {
+    try {
+      const w = 32, h = 40, c = el('canvas', {width: w, height: h}).getContext('2d', {willReadFrequently: true});
+      c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.drawImage(mini, 0, 0, w, h);
+      const d = c.getImageData(0, 0, w, h).data, at = (x, y) => [0, 1, 2].map(k => d[4 * (y * w + x) + k]);
+      const corners = [at(1, 1), at(w - 2, 1), at(1, 6), at(w - 2, 6)], mean = [0, 1, 2].map(k => corners.reduce((s, v) => s + v[k], 0) / 4);
+      if (corners.some(v => v.some((x, k) => Math.abs(x - mean[k]) > 12))) return;
+      box.classList.add('plain'); box.style.background = `rgb(${mean.map(Math.round)})`;
+    } catch {}
+  };
+  // Une boutique qui refuse la lecture de l'image garde le fond flouté.
+  mini.onerror = () => { mini.onerror = null; mini.removeAttribute('crossorigin'); mini.src = photoUrl(p, 64); };
+  mini.src = photoUrl(p, 65);
+  box.prepend(mini);
 }
 function card(p) {
   const a = advice(p);
-  const c = el('article', {class: 'card', 'data-id': p.id}, photo(p, 900),
-    el('div', {class: 'text'}, p.brand ? el('div', {class: 'brandLine'}, el('a', {class: 'big', href: hash(p.brand), draggable: 'false', 'aria-label': `Voir tout ${p.brand}`}, p.brand),
-        el('button', {class: 'mute', 'aria-label': `Masquer ${p.brand}`, title: `Masquer ${p.brand}`, onclick: () => hideBrand(p.brand)}, icon('hide')))
-      : el('div', {class: 'big'}, p.source), el('div', {class: 'name'}, p.title), price(p),
+  const picture = photo(p, 1080);
+  extend(picture, p);
+  const c = el('article', {class: 'card', 'data-id': p.id}, picture,
+    el('div', {class: 'text'},
+      el('div', {class: 'tags'},
+        a.kind !== 'ok' ? el('div', {class: 'tag is-' + a.kind}, a.short.includes('habituel') ? a.title : a.short) : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
+        p.discovery ? el('div', {class: 'tag'}, 'Découverte') : p.match != null && el('div', {class: 'tag'}, `${p.match} % ton style`)),
+      p.brand ? el('a', {class: 'big', href: hash(p.brand), draggable: 'false', 'aria-label': `Voir tout ${p.brand}`}, p.brand) : el('div', {class: 'big'}, p.source),
+      el('div', {class: 'name'}, p.title), price(p),
       el('div', {class: 'where'}, `${[...p.sizes].sort(bySize).join(' · ')}  chez ${p.source}`)),
-    a.kind !== 'ok' ? el('div', {class: 'tag is-' + a.kind}, a.short.includes('habituel') ? a.title : a.short) : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
-    p.discovery ? el('div', {class: 'tag right'}, 'Découverte') : p.match != null && el('div', {class: 'tag right'}, `${p.match} % ton style`),
     ...['like', 'nope', 'super'].map(k => el('div', {class: 'stamp ' + k}, el('span', {}, icon(k)))));
   drag(c, p);
   return c;
@@ -205,7 +231,7 @@ function drag(c, p) {
   let x0, y0, dx = 0, dy = 0, t0, on = false;
   const choice = () => dy < -90 && -dy > Math.abs(dx) ? 'super' : dx > 90 ? 'like' : dx < -90 ? 'nope' : null;
   c.onpointerdown = e => {
-    if (c.id !== 'top' || e.button || e.target.closest('.brandLine a, .mute')) return;
+    if (c.id !== 'top' || e.button || e.target.closest('a.big')) return;
     on = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; t0 = e.timeStamp;
     c.setPointerCapture(e.pointerId); c.classList.remove('settle');
   };
@@ -649,6 +675,7 @@ function bind() {
   $('#pickerReset').onclick = () => { const r = settings[picking]; saveSettings({[picking]: {...r, [r.mode === 'only' ? 'only' : 'hidden']: []}}); drawPicker(); };
   $$('[data-act]').forEach(b => b.onclick = () => swipe(b.dataset.act));
   $('#undo').onclick = undo;
+  $('#hide').onclick = () => queue[0]?.brand && hideBrand(queue[0].brand);
   $('#info').onclick = () => queue[0] && openProduct(queue[0]);
   let typing;
   $('#query').oninput = () => { clearTimeout(typing); typing = setTimeout(explore, 150); };
