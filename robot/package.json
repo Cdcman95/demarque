@@ -1,0 +1,7 @@
+{
+  "name": "demarque-robot",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test", "start": "node collect.mjs"},
+  "dependencies": {"@huggingface/transformers": "4.3.2"}
+}
