@@ -55,7 +55,7 @@ let axes = await readFile(AXES, 'utf8').then(JSON.parse).catch(() => null);
 const vectors = new Map();
 if (axes && oldVectors?.length === old.length * DIMS) old.forEach((p, i) => {
   const v = new Int8Array(oldVectors.buffer, oldVectors.byteOffset + i * DIMS, DIMS);
-  if (v.some(x => x)) vectors.set(p.id, {v, look: p.look, image: p.image});
+  if (v.some(x => x)) vectors.set(p.id, {v, look: p.look?.slice(0, 1), image: p.image});
 });
 // Les plus grosses remises d'abord, au cas où le temps manque.
 const todo = products.filter(p => vectors.get(p.id)?.image !== p.image).sort((a, b) => b.discount - a.discount);
