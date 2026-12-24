@@ -50,16 +50,17 @@ if (!products.length || failed.length > SITES.length / 2) {
   process.exit(1);
 }
 
-// Reprend les analyses déjà faites.
+// Reprend les analyses déjà faites. Sans leurs axes elles ne voudraient plus rien dire : on les refait.
+let axes = await readFile(AXES, 'utf8').then(JSON.parse).catch(() => null);
 const vectors = new Map();
-if (oldVectors?.length === old.length * DIMS) old.forEach((p, i) => {
+if (axes && oldVectors?.length === old.length * DIMS) old.forEach((p, i) => {
   const v = new Int8Array(oldVectors.buffer, oldVectors.byteOffset + i * DIMS, DIMS);
   if (v.some(x => x)) vectors.set(p.id, {v, look: p.look, image: p.image});
 });
-const todo = products.filter(p => vectors.get(p.id)?.image !== p.image);
+// Les plus grosses remises d'abord, au cas où le temps manque.
+const todo = products.filter(p => vectors.get(p.id)?.image !== p.image).sort((a, b) => b.discount - a.discount);
 console.log(`Photos : ${products.length - todo.length} déjà analysées, ${todo.length} à faire`);
 
-let axes = await readFile(AXES, 'utf8').then(JSON.parse).catch(() => null);
 if (todo.length) {
   try {
     const {analyse} = await import('./vision.mjs');
