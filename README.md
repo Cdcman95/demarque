@@ -20,6 +20,7 @@ Streetwear et créateurs en grosse promo, à swiper, triés selon tes goûts.
 | `web/catalog.js` | collecte, tailles, marques, catégories, historique des prix |
 | `web/deals.js` | prix habituel, prix barrés gonflés, conseil d'achat, articles similaires |
 | `web/taste.js` | apprentissage des goûts |
+| `web/shipping.js` | prix livré : port relevé dans le panier des boutiques, douane et TVA |
 | `web/app.js` | l'interface |
 | `web/tests.js` | les tests, lancés avant chaque collecte |
 | `robot/status.json` | bilan de la dernière collecte, boutique par boutique |
