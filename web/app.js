@@ -1,5 +1,5 @@
 import {CATEGORIES, LETTER_SIZES, collectAll, details, finish, memory, normalizeSize} from './catalog.js';
-import {benchmarks, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
+import {benchmarks, dropped, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
 import {SITE, SITES} from './sites.js';
 import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
 import {DEFAULTS, adviceFor, allowed, buildRecap, fetchCatalog, fits as fitsRule, localDate, suits} from './mine.js';
@@ -389,9 +389,10 @@ function drawFollow() {
     toast(known ? 'Recherche retirée.' : 'C\'est suivi. Les nouveaux articles apparaîtront dans Mes likes.');
   };
 }
+const drop = s => byId.has(s.id) && dropped(byId.get(s.id).price, s.product.price);
 // Baisses de prix sur les likes, et nouveautés des recherches suivies.
 function news() {
-  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && byId.get(s.id)?.price < s.product.price * .97);
+  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && drop(s));
   const hits = Object.keys(alerts).filter(id => reached(id, alerts[id]));
   return {drops, hits, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
 }
@@ -438,7 +439,6 @@ function showLikes() {
     }}, followName(f)), fresh[i] ? el('small', {}, plural(fresh[i], 'nouveau', 'nouveaux')) : null,
     el('button', {class: 'close', 'aria-label': `Ne plus suivre ${followName(f)}`, onclick: () => { follows = follows.filter(x => x !== f); saveFollows(); refreshView(); }}, icon('nope'))))] : []));
   // Les baisses d'abord.
-  const drop = s => byId.get(s.id)?.price < s.product.price * .97;
   items.sort((a, b) => drop(b) - drop(a));
   $('#likesGrid').replaceChildren(...items.map(s => {
     const now = byId.get(s.id), star = s.action === 'super' ? 'Coup de cœur' : '';
@@ -668,7 +668,7 @@ async function update() {
     await store.set('live', live).catch(() => {});
     applyLive(live);
     const good = catalog.filter(p => matches(p) && !swipes.has(p.id));
-    const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => p.price < before.get(p.id) * .97).length;
+    const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => before.has(p.id) && dropped(p.price, before.get(p.id))).length;
     const hits = newlyReached();
     queue = []; refreshView();
     toast((stopped ? 'Arrêté. ' : 'À jour. ') + (fresh || cheaper

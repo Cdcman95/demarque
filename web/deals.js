@@ -35,6 +35,9 @@ export function priceLine(p, today) {
   return line;
 }
 
+// Sous 8 %, un écart vient souvent du taux de change et des arrondis (17,95 € → 16,95 €), pas d'une promo.
+export const dropped = (now, before) => now <= before * .92;
+
 // Acheter ou attendre ? kind : buy, wait ou ok. other : le même article, moins cher ailleurs.
 export function advise(p, {marks, today, other = null}) {
   const u = usual(marks, p), gap = u ? Math.round(100 * (1 - p.price / u)) : 0, days = daysBetween(p.since || today, today);
@@ -42,9 +45,9 @@ export function advise(p, {marks, today, other = null}) {
   const say = (kind, title, short, why) => ({kind, title, short, why, days, usual: u});
   if (inflated(p)) return say('wait', 'Méfie-toi de la remise', 'Prix barré gonflé', `Le prix barré était de ${money(p.ref)} au début du suivi, il est passé à ${money(p.old_price)}.`);
   if (other) return say('wait', 'Moins cher ailleurs', 'Moins cher ailleurs', `Ce qui semble être le même article est à ${money(other.price)} chez ${other.source}.`);
-  if (p.low < p.price * .97) return say('wait', 'Attends un peu', 'Déjà vu moins cher', `On l'a déjà vu à ${money(p.low)}, soit ${money(Math.round(p.price - p.low))} de moins.`);
+  if (dropped(p.low, p.price)) return say('wait', 'Attends un peu', 'Déjà vu moins cher', `On l'a déjà vu à ${money(p.low)}, soit ${money(Math.round(p.price - p.low))} de moins.`);
   if (gap <= -25) return say('wait', 'Attends une baisse', 'Plutôt cher', `C'est plutôt cher : ${around}.`);
-  if (p.drop) return say('buy', 'C\'est le bon moment', 'Prix en baisse', `Il vient de passer de ${money(p.drop)} à ${money(p.price)}, son prix le plus bas depuis qu'on le suit.`);
+  if (p.drop && dropped(p.price, p.drop)) return say('buy', 'C\'est le bon moment', 'Prix en baisse', `Il vient de passer de ${money(p.drop)} à ${money(p.price)}, son prix le plus bas depuis qu'on le suit.`);
   if (gap >= 15) return say('buy', gap >= 30 ? 'Achète maintenant' : 'Bon prix', `${gap} % sous le prix habituel`, `${gap} % sous le prix habituel : ${around}.`);
   if (days >= 30 && !p.hist) return say('ok', 'Rien ne presse', '', `Le prix n'a pas bougé depuis ${days} jours.`);
   return say('ok', 'Prix correct', '', u ? `Dans la moyenne : ${around}.` : 'Pas assez d\'articles comparables pour dire si c\'est une affaire.');

@@ -1,6 +1,6 @@
 // Ce qui te concerne parmi tous les articles : tes critères, tes alertes, ton récap du soir.
 // Partagé entre l'app et la notification, qui tourne quand l'app est fermée.
-import {advise, dealScore, lookalikes, money} from './deals.js';
+import {advise, dealScore, dropped, lookalikes, money} from './deals.js';
 import {SITE} from './sites.js';
 import {score} from './taste.js';
 
@@ -42,7 +42,7 @@ const RECAP = 5, REST = 30 * 864e5;           // un article proposé ne revient 
 export function buildRecap({catalog, settings, swipes, alerts, marks, model, previous, today = localDate()}) {
   const byId = new Map(catalog.map(p => [p.id, p])), told = previous?.told || {};
   const hits = Object.keys(alerts).filter(id => { const p = byId.get(id); return p && p.price <= alerts[id].target && fits(p, settings); });
-  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && !hits.includes(s.id) && byId.get(s.id)?.price < s.product.price * .97).map(s => s.id);
+  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && !hits.includes(s.id) && byId.has(s.id) && dropped(byId.get(s.id).price, s.product.price)).map(s => s.id);
   const isNew = id => told[id] !== byId.get(id).price;
   const seen = Object.fromEntries(Object.entries(previous?.seen || {}).filter(([, d]) => Date.parse(today) - Date.parse(d) < REST));
   let ids;

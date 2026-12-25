@@ -105,6 +105,7 @@ export const TESTS = {
     same(kind(p(60, {ref: 200})), ['wait', 'Méfie-toi de la remise'], 'prix barré relevé');
     same(kind(p(60), {price: 50, source: 'X'}), ['wait', 'Moins cher ailleurs'], 'ailleurs');
     same(kind(p(100, {drop: 140})), ['buy', 'C\'est le bon moment'], 'baisse récente');
+    same([kind(p(100, {drop: 106})), kind(p(100, {low: 95}))], [['ok', 'Prix correct'], ['ok', 'Prix correct']], 'un arrondi de change ne compte pas');
     same(kind(p(60, {brand: ''})), ['ok', 'Prix correct'], 'sans comparaison, pas d\'avis tranché');
     same(advise(p(60), {marks, today}).days, 19, 'durée de suivi');
     same(priceLine(p(60, {hist: [['2027-01-01', 90], ['2027-01-10', 60]]}), today), [['2027-01-01', 90], ['2027-01-10', 60], [today, 60]], 'courbe jusqu\'à aujourd\'hui');
