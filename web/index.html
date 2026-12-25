@@ -19,7 +19,7 @@
   <div id="pill">
     <a id="logo" href="#decouvrir">Démarque</a>
     <nav aria-label="Principal">
-      <a href="#decouvrir">Découvrir</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
+      <a href="#decouvrir">Découvrir</a><a href="#recap">Récap</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
     </nav>
     <span id="icons">
       <a href="#explorer" id="searchBtn" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></a>
@@ -47,6 +47,15 @@
   <h1>Top du jour</h1>
   <p class="lead">Vingt affaires, pas plus : les prix les plus bas pour leur marque, au plus près de ton style.</p>
   <div class="grid feature" id="topGrid"></div>
+</main>
+
+<main id="recap" hidden>
+  <h1 id="recapTitle"></h1>
+  <p class="lead" id="recapLead"></p>
+  <div id="recapNews"></div>
+  <div class="grid feature" id="recapGrid"></div>
+  <p class="lead end">C'est tout pour aujourd'hui.</p>
+  <section class="tile" id="push"></section>
 </main>
 
 <main id="explorer" hidden>
@@ -95,7 +104,7 @@
 
 <dialog autofocus id="menu" class="side" aria-label="Menu">
   <button class="close" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-  <nav><a href="#decouvrir">Découvrir</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
+  <nav><a href="#decouvrir">Découvrir</a><a href="#recap">Récap du soir</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
     <button data-open="brands">Marques</button><button data-open="shops">Boutiques</button><a href="#reglages">Réglages</a></nav>
   <div class="updateBox"><p id="freshness"></p><button class="btn" id="menuRefresh">Mettre à jour maintenant</button></div>
 </dialog>

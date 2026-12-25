@@ -2,6 +2,8 @@
 // Lancés par le robot (node --test) avant chaque collecte ; utilisables aussi dans un navigateur.
 import {findBrand, findCategory, finish, isMenswear, merge, normalizeSize, parse} from './catalog.js';
 import {advise, benchmarks, dealScore, inflated, lookalikes, priceLine, suggestTarget, topDeals} from './deals.js';
+import {DEFAULTS, buildRecap, recapText} from './mine.js';
+import {createKeys, makeCode, send} from './push.js';
 import {features, rank, score, seeded, topTastes, train} from './taste.js';
 import {compress, dot, principalAxes, unit} from './vision.js';
 
@@ -108,6 +110,36 @@ export const TESTS = {
     same(priceLine(p(60, {hist: [['2027-01-01', 90], ['2027-01-10', 60]]}), today), [['2027-01-01', 90], ['2027-01-10', 60], [today, 60]], 'courbe jusqu\'à aujourd\'hui');
     same(priceLine(p(60, {since: today}), today), [[today, 60]], 'premier jour');
     same([suggestTarget(p(200)), suggestTarget(p(200, {low: 150})), suggestTarget(p(12))], [170, 145, 10], 'prix d\'alerte conseillé');
+  },
+  'récap du soir'() {
+    const today = '2027-01-20', p = (id, brand, price, more) => ({id, brand, source: 'S', title: 'T' + id, category: 'Vestes', price, old_price: 300, ref: 300, low: price, discount: Math.round(100 - price / 3), sizes: ['M'], since: '2026-12-01', ...more});
+    const marks = new Map([...'ABCDEFGH'].map(b => [b + '|Vestes', 100]));
+    const catalog = [...'ABCDEFG'].map((b, i) => p('n' + b, b, 40 + i, {since: today})).concat(p('vieux', 'H', 20), p('nA2', 'A', 41, {since: today}), p('XL', 'H', 10, {since: today, sizes: ['XL']}), p('like', 'Z', 70), p('alerte', 'Y', 80));
+    const swipes = new Map([['nB', {id: 'nB', action: 'nope', product: {price: 41}}], ['like', {id: 'like', action: 'like', product: {price: 100}}]]);
+    const input = {catalog, settings: {...DEFAULTS, cats: ['Vestes']}, swipes, alerts: {alerte: {target: 90}, nC: {target: 1}}, marks, model: null};
+    const one = buildRecap({...input, today});
+    same(one.ids, ['nA', 'nC', 'nD', 'nE', 'nF'], 'cinq nouveautés, une par marque, sans le refusé ni la mauvaise taille');
+    same([one.hits, one.drops, one.news.hits], [['alerte'], ['like'], ['alerte']], 'alertes et baisses');
+    same(buildRecap({...input, settings: DEFAULTS, today}).ids.length, 2, 'deux par catégorie au plus');
+    const again = buildRecap({...input, previous: one, today});
+    same([again.ids, again.news], [one.ids, {hits: [], drops: []}], 'même récap toute la journée, sans répéter les alertes');
+    const next = buildRecap({...input, previous: one, today: '2027-01-21'});
+    same(next.ids.some(id => one.ids.includes(id)), false, 'rien de déjà proposé le lendemain');
+    same(next.ids.slice(0, 2), ['nA2', 'nG'], 'les nouveautés restantes d\'abord');
+    const byId = new Map(catalog.map(x => [x.id, x])), t = recapText(one, byId);
+    same([t.title.replace(/\s/g, ' '), t.body.split('\n').length], ['Alerte : Y à 80 €', 2], 'texte de la notification');
+    same(recapText({ids: [], news: {hits: [], drops: []}}, byId).body, 'Rien de nouveau à tes critères ce soir.', 'soir vide');
+  },
+  async 'signal de notification'() {
+    const keys = await createKeys(), now = Date.parse('2027-01-20T18:00:00Z');
+    let got;
+    const status = await send(makeCode('https://push.example/abc', keys), {site: 'https://x.fr/', now, send: async (url, o) => { got = {url, ...o}; return {status: 201}; }});
+    same([status, got.url, got.method, got.body ?? null, got.headers.TTL], [201, 'https://push.example/abc', 'POST', null, '14400'], 'signal vide');
+    const [, jwt, k] = got.headers.Authorization.match(/^vapid t=(.+), k=(.+)$/), [head, claims, sign] = jwt.split('.');
+    const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    same(JSON.parse(atob(claims.replace(/-/g, '+').replace(/_/g, '/'))), {aud: 'https://push.example', exp: now / 1000 + 43200, sub: 'https://x.fr/'}, 'contenu signé');
+    const key = await crypto.subtle.importKey('raw', bytes(k), {name: 'ECDSA', namedCurve: 'P-256'}, false, ['verify']);
+    same(await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, key, bytes(sign), new TextEncoder().encode(head + '.' + claims)), true, 'signature valable');
   },
   'axes d\'image'() {
     const rng = seeded(3), list = Array.from({length: 300}, () => {

@@ -1,14 +1,14 @@
 import {CATEGORIES, LETTER_SIZES, collectAll, details, finish, memory, normalizeSize} from './catalog.js';
-import {advise, benchmarks, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
+import {benchmarks, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
 import {SITE, SITES} from './sites.js';
 import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
+import {DEFAULTS, adviceFor, allowed, buildRecap, fetchCatalog, fits as fitsRule, localDate, suits} from './mine.js';
+import {createKeys, makeCode} from './push.js';
 import * as store from './store.js';
 
 const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s);
-const DIMS = 64, PAGE = 40, LIVE_MAX_AGE = 3 * 864e5;
+const PAGE = 40, LIVE_MAX_AGE = 3 * 864e5;
 const LIVE_QUERIES = ['jackets coats', 'knitwear hoodies', 't-shirts shirts polo', 'trousers jeans shorts'];
-const DEFAULTS = {sizes: ['M', 'L'], min_discount: 50, max_price: null, cats: [], eu_only: false,
-  brands: {mode: 'all', hidden: [], only: []}, shops: {mode: 'all', hidden: [], only: []}};
 
 let catalog = [], byId = new Map(), updated = null, etag = null;   // articles en promo
 let settings = DEFAULTS, swipes = new Map(), model = null;         // ce que l'app sait de toi
@@ -35,7 +35,6 @@ const plural = (n, one, many) => `${count(n)} ${n > 1 ? many : one}`;
 const safe = u => /^https:\/\//.test(u) ? u : '#';
 const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const bySize = (a, b) => (LETTER_SIZES.indexOf(a) + 1 || 99) - (LETTER_SIZES.indexOf(b) + 1 || 99);
-const localDate = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 function photoUrl(p, width) {
   try {
     const u = new URL(p.image);
@@ -68,20 +67,9 @@ function when(iso) {
 
 /* Données */
 async function loadCatalog(force) {
-  const r = await fetch('products.json', {cache: force ? 'reload' : 'no-cache'});
-  if (!r.ok) throw Error('HTTP ' + r.status);
-  const tag = r.headers.get('etag');
-  if (tag && tag === etag && !force) return false;
-  const [data, bin] = await Promise.all([r.json(),
-    fetch('vectors.bin', {cache: force ? 'reload' : 'no-cache'}).then(v => v.ok ? v.arrayBuffer() : null).catch(() => null)]);
-  etag = tag;
-  catalog = data.products;
-  // Les vecteurs suivent l'ordre des articles : une longueur différente signale deux versions mélangées.
-  if (bin?.byteLength === catalog.length * DIMS) catalog.forEach((p, i) => {
-    const v = new Int8Array(bin, i * DIMS, DIMS);
-    if (v.some(x => x)) p.vec = v;
-  });
-  updated = data.updated || data.date;
+  const fresh = await fetchCatalog(force ? 'reload' : 'no-cache', force ? null : etag);
+  if (!fresh) return false;
+  ({products: catalog, etag, updated} = fresh);
   applyLive(await store.get('live'));
   return true;
 }
@@ -98,12 +86,7 @@ function applyLive(live) {
   }
   marks = benchmarks(catalog);
 }
-const allowed = (rule, key) => rule.mode === 'only' ? rule.only.includes(key) : !rule.hidden.includes(key);
-function matches(p, s = settings) {
-  return p.discount >= s.min_discount && (!s.max_price || p.price <= s.max_price)
-    && (!s.sizes.length || p.sizes.some(z => s.sizes.includes(z))) && (!s.cats.length || s.cats.includes(p.category))
-    && (!s.eu_only || !SITE.get(p.source)?.from) && allowed(s.brands, p.brand) && allowed(s.shops, p.source);
-}
+const matches = (p, s = settings) => suits(p, s), fits = p => fitsRule(p, settings);
 const learn = () => { model = train([...swipes.values()]); };
 function saveSettings(change) {
   settings = {...settings, ...change};
@@ -306,10 +289,7 @@ function showTop() {
   $('#topGrid').replaceChildren(...items.map(p => tile(p, advice(p).short)));
   if (!items.length) $('#topGrid').append(el('p', {class: 'note'}, 'Aucune affaire avec tes filtres du moment.'));
 }
-// Le même article, nettement moins cher ailleurs, dans une de tes tailles et sans douane en plus.
-const fits = p => !settings.sizes.length || p.sizes.some(z => settings.sizes.includes(z));
-const cheaper = (p, same) => same.filter(q => q.price < p.price * .95 && fits(q) && (!SITE.get(q.source)?.from || SITE.get(p.source)?.from)).sort((a, b) => a.price - b.price)[0];
-const advice = (p, same = p.brand ? lookalikes(p, catalog.filter(q => q.brand === p.brand)).same : []) => advise(p, {marks, today: localDate(), other: cheaper(p, same)});
+const advice = (p, same) => adviceFor(p, {catalog, marks, settings, same});
 
 /* Courbe de prix : une marche par changement, et le prix habituel en repère */
 const day = d => new Date(d + 'T12:00').toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'});
@@ -466,6 +446,69 @@ function showLikes() {
     const better = drop(s);
     return tile(now, better ? `Baisse : était à ${money(s.product.price)}` : star);
   }));
+}
+
+/* Récap du soir */
+async function showRecap() {
+  const hour = new Date().getHours();
+  $('#recapTitle').textContent = hour < 6 || hour >= 17 ? 'Bonsoir.' : 'Bonjour.';
+  drawPush();
+  if (!catalog.length) return;
+  const recap = buildRecap({catalog, settings, swipes, alerts, marks, model, previous: await store.get('recap').catch(() => null)});
+  store.set('recap', recap).catch(() => {});
+  const deals = recap.ids.map(id => byId.get(id));
+  $('#recapTitle').textContent += deals.length ? ` ${plural(deals.length, 'affaire', 'affaires')}.` : '';
+  $('#recapLead').textContent = deals.length ? 'Choisies aujourd\'hui pour toi, à ta taille.' : 'Aucune vraie affaire à tes critères aujourd\'hui. Élargis tes filtres, ou reviens demain.';
+  const row = (title, ids, state) => ids.length > 0 && el('section', {}, el('h2', {}, title), el('div', {class: 'strip'}, ...ids.map(id => tile(byId.get(id), state(id)))));
+  $('#recapNews').replaceChildren(...[row('Alertes atteintes', recap.hits, id => `Sous ${money(alerts[id].target)}`),
+    row('Tes likes en baisse', recap.drops, id => `Était à ${money(swipes.get(id).product.price)}`)].filter(Boolean));
+  $('#recapGrid').replaceChildren(...deals.map(p => tile(p, advice(p).short)));
+}
+// Notification : tout se passe sur cet appareil, le robot n'envoie qu'un signal vide.
+const REPO = 'https://github.com/Cdcman95/demarque';
+async function subscription() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return null;
+  return (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+}
+async function drawPush() {
+  const box = $('#push'), say = (title, text, ...more) => box.replaceChildren(el('h2', {}, title), el('p', {}, text), ...more.filter(Boolean));
+  if (!('PushManager' in window) || !('Notification' in window)) {
+    return /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints
+      ? say('Chaque soir, sur ton iPhone', 'D\'abord, ajoute Démarque à ton écran d\'accueil : bouton Partager, puis « Sur l\'écran d\'accueil ». Rouvre-la depuis là et reviens ici. Pour garder tes goûts, sauvegarde-les dans Réglages avant, puis restaure-les.')
+      : say('Notification du soir', 'Ce navigateur ne permet pas les notifications. Essaie avec Chrome sur ton téléphone.');
+  }
+  if (Notification.permission === 'denied') return say('Notification bloquée', 'Autorise les notifications de Démarque dans les réglages de ton téléphone ou du navigateur, puis reviens ici.');
+  const sub = await subscription().catch(() => null), saved = await store.get('push').catch(() => null), last = await store.get('pushSeen').catch(() => null);
+  if (!sub || saved?.endpoint !== sub.endpoint) {
+    const b = el('button', {class: 'btn', onclick: async () => {
+      b.disabled = true;
+      try { await enablePush(); }
+      catch { if (Notification.permission === 'granted') toast('Activation impossible sur ce navigateur. Essaie avec Chrome ou Safari à jour.', 5000); }
+      drawPush();
+    }}, saved ? 'Réactiver' : 'Activer');
+    return say(saved ? 'Notification à réactiver' : 'Reçois-le chaque soir', saved ? 'Ton téléphone a renouvelé son abonnement. Réactive, puis remplace ton code sur GitHub.' : 'Vers 18 h, tes cinq affaires, tes alertes de prix et les baisses sur tes likes.', b);
+  }
+  const code = el('textarea', {readonly: true, rows: 3, 'aria-label': 'Ton code', hidden: true});
+  code.value = saved.code;
+  const steps = el('details', {open: !last}, el('summary', {}, last ? 'Relier de nouveau le robot' : 'Dernière étape : relier le robot'),
+    el('ol', {}, el('li', {}, el('button', {class: 'btn alt', onclick: async () => {
+        try { await navigator.clipboard.writeText(saved.code); toast('Code copié.'); } catch { code.hidden = false; code.select(); }
+      }}, 'Copier mon code'), code),
+      el('li', {}, el('a', {class: 'link', href: `${REPO}/settings/secrets/actions/new`, target: '_blank', rel: 'noopener'}, 'Ouvrir les secrets GitHub'), ' : écris PUSH dans « Name », colle le code dans « Secret », puis « Add secret ».'),
+      el('li', {}, el('a', {class: 'link', href: `${REPO}/actions/workflows/recap.yml`, target: '_blank', rel: 'noopener'}, 'Ouvrir le récap du robot'), ' et touche « Run workflow » : la notification doit arriver.')),
+    el('p', {class: 'note'}, 'Garde ce code pour toi : il permet d\'envoyer des notifications à cet appareil. Pour un deuxième appareil, colle les deux codes, un par ligne.'));
+  say('Notification active', last ? `Dernier récap reçu ${when(last)}.` : 'Cet appareil est prêt.', el('button', {class: 'btn alt', onclick: async () => {
+    (await navigator.serviceWorker.ready).active.postMessage('essai'); toast('La notification arrive dans quelques secondes.');
+  }}, 'Voir un exemple'), steps);
+}
+async function enablePush() {
+  if (await Notification.requestPermission() !== 'granted') return;
+  await navigator.serviceWorker.register('sw.js', {type: 'module', updateViaCache: 'none'});
+  const reg = await navigator.serviceWorker.ready, keys = await createKeys();
+  await (await reg.pushManager.getSubscription())?.unsubscribe();
+  const sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keys.raw});
+  await store.set('push', {endpoint: sub.endpoint, code: makeCode(sub.endpoint, keys)});
+  await store.set('pushSeen', null);
 }
 
 /* Fiche */
@@ -642,7 +685,7 @@ async function update() {
 }
 
 /* Navigation */
-const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings, marque: showBrand};
+const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings, marque: showBrand, recap: showRecap};
 const current = () => { const name = location.hash.slice(1).split('/')[0]; return VIEWS[name] ? name : 'decouvrir'; };
 function brandOf() { try { return decodeURIComponent(location.hash.split('/').slice(1).join('/')); } catch { return ''; } }
 function refreshView() { badge(); if (catalog.length || current() !== 'decouvrir') VIEWS[current()](); }
@@ -662,6 +705,7 @@ function badge() {
 }
 function bind() {
   addEventListener('hashchange', route);
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'recap') location.hash = 'recap'; });
   $('#menuBtn').onclick = () => { $('#freshness').textContent = `Articles mis à jour ${when(updated)}.`; $('#menu').showModal(); };
   $('#refreshBtn').onclick = $('#menuRefresh').onclick = update;
   $$('[data-open]').forEach(b => b.onclick = () => openPicker(b.dataset.open));

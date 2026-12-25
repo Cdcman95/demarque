@@ -7,7 +7,7 @@ export async function open() {
   r.onupgradeneeded = () => { r.result.createObjectStore('swipes', {keyPath: 'id'}); r.result.createObjectStore('kv'); };
   db = await request(r);
   // Première version de l'app : tout était dans localStorage.
-  const old = localStorage.getItem('swipes');
+  const old = globalThis.localStorage?.getItem('swipes');   // absent quand l'app est fermée
   if (old) {
     const store = db.transaction('swipes', 'readwrite').objectStore('swipes');
     for (const [id, s] of Object.entries(JSON.parse(old))) store.put({id, ...s});
