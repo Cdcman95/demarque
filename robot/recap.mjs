@@ -3,7 +3,7 @@
 import {readFile, writeFile} from 'node:fs/promises';
 import {send} from '../web/push.js';
 
-const MARK = new URL('recap.json', import.meta.url), manual = process.env.GITHUB_EVENT_NAME !== 'schedule';
+const MARK = new URL('recap.json', import.meta.url), manual = process.env.GITHUB_EVENT_NAME !== 'schedule' && process.env.AUTO !== 'true';
 const paris = new Intl.DateTimeFormat('fr-CA', {timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
 const hour = +new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Paris', hour: '2-digit', hour12: false}).format(new Date());
 const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/'), SITE = `https://${owner.toLowerCase()}.github.io/${repo}/`;
