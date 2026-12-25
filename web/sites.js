@@ -11,7 +11,7 @@ export const SITES = [
   ['The Double F', 'www.thedoublef.com', {}],
   ['Goodhood', 'goodhoodstore.com', {from: UK}],
   ['Overkill', 'www.overkillshop.com', {}],
-  ['Sneakersnstuff', 'www.sneakersnstuff.com', {}],
+  ['Sneakersnstuff', 'www.sneakersnstuff.com', {from: UK}],
   ['Asphaltgold', 'www.asphaltgold.com', {}],
   ['Starcow', 'www.starcowparis.com', {}],
   ['Caliroots', 'www.caliroots.com', {}],
@@ -99,7 +99,7 @@ export const SITES = [
   ['Avirex', 'www.avirex.com', {menOnly: true, brand: 'Avirex', from: US}],
   // Streetwear et créateurs, ajoutés le 25 décembre 2026
   ['Patta', 'www.patta.nl', {menOnly: true, brand: 'Patta'}],
-  ['A-Cold-Wall', 'www.a-cold-wall.com', {menOnly: true, brand: 'A-Cold-Wall'}],
+  ['A-Cold-Wall', 'www.a-cold-wall.com', {menOnly: true, brand: 'A-Cold-Wall', from: UK}],
   ['Ksubi', 'eu.ksubi.com', {brand: 'Ksubi'}],
   ['Sp5der', 'www.kingspider.co', {menOnly: true, brand: 'Sp5der', from: US}],
   ['MISBHV', 'www.misbhv.com', {brand: 'MISBHV'}],

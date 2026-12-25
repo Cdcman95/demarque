@@ -263,3 +263,7 @@ dialog::backdrop { background:#0006; animation:fade .25s; }
 @media (max-height:640px) { .card .big { font-size:25px; } #actions { gap:7px; } #actions button { width:50px; height:50px; } #actions .small { width:44px; height:44px; } }
 @media (max-height:460px) { #actions { flex-direction:row; } .card .text { padding-right:360px; } }
 @media (prefers-reduced-motion:reduce) { *, ::backdrop { animation-duration:.01s !important; transition-duration:.01s !important; } }
+/* Prix livré */
+.landed { flex-basis:100%; font-size:14px; font-weight:500; color:var(--soft); } .card .landed { color:#ffffffe0; font-size:15px; } .item .landed { font-size:13px; }
+#productBody .price { flex-wrap:wrap; } #productBody .price .landed { font-size:16px; } #productBody .item .price .landed { font-size:13px; } .feature .item:first-child .landed { text-align:center; }
+#productBody .bill { margin-top:0; } #productBody .bill .sum span, #productBody .bill .sum span:last-child { font-weight:600; font-size:17px; color:var(--ink); }

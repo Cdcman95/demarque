@@ -5,7 +5,7 @@ import {BRAND_QUERIES, tierOf} from './brands.js';
 
 export const KEEP_FROM = 40;   // % de réduction minimum pour garder un article
 // Profil d'exemple de la doc Shopify. À remplacer par le nôtre avant une ouverture au public.
-const PROFILE = 'https://shopify.dev/ucp/agent-profiles/2026-04-08/valid-with-capabilities.json';
+export const PROFILE = 'https://shopify.dev/ucp/agent-profiles/2026-04-08/valid-with-capabilities.json';
 export const QUERIES = ['jackets', 'coats', 'knitwear', 'hoodies sweatshirts', 't-shirts',
   'shirts', 'polo', 'trousers', 'jeans', 'shorts'];
 

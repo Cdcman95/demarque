@@ -6,13 +6,14 @@ import {SITE, SITES} from './sites.js';
 import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
 import {DEFAULTS, adviceFor, allowed, buildRecap, fetchCatalog, fits as fitsRule, liked, localDate, loves, suits, tired, worth} from './mine.js';
 import {createKeys, makeCode} from './push.js';
+import {landed} from './shipping.js';
 import * as store from './store.js';
 
 const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s);
 const PAGE = 40, LIVE_MAX_AGE = 3 * 864e5;
 const LIVE_QUERIES = ['jackets coats', 'knitwear hoodies', 't-shirts shirts polo', 'trousers jeans shorts'];
 
-let catalog = [], byId = new Map(), updated = null, etag = null;   // articles en promo
+let catalog = [], byId = new Map(), updated = null, etag = null, rates = {};   // articles en promo
 let settings = DEFAULTS, swipes = new Map(), model = null;         // ce que l'app sait de toi
 let queue = [], history = [], remaining = 0, since = 0;            // pile en cours
 let updating = null, quiet = false;
@@ -55,7 +56,25 @@ function photo(p, width) {
   box.append(img);
   return box;
 }
-const price = p => el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), el('em', {}, `−${p.discount} %`));
+const price = p => el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), el('em', {}, `−${p.discount} %`), delivered(p));
+// « livré » seulement quand tout est connu ; sinon on dit ce qui manque.
+function delivered(p, short) {
+  const l = landed(p, rates), about = l.about ? '≈ ' : '';
+  const text = l.total == null ? short ? '' : 'port non communiqué' : l.mode === 'inconnu' ? `${money(l.total)} port compris` : l.total === p.price ? 'livraison offerte' : `${about}${money(l.about ? Math.round(l.total) : l.total)} livré`;
+  return text && el('span', {class: 'landed'}, text);
+}
+function deliveryRows(p, row) {
+  const l = landed(p, rates), {extra} = l, taxes = extra && `≈ ${money(Math.round(extra.total))}`;
+  const offer = l.free > p.price ? `, offert dès ${money(l.free)}` : '';
+  return [row('Article', money(p.price)), row('Port vers la France', l.fee == null ? 'Non communiqué' + offer : l.fee === 0 ? 'Offert' : money(l.fee) + offer),
+    row('Douane et TVA', {ue: 'Rien à ajouter', compris: 'Déjà comprises', inconnu: `Peut-être ${taxes} en plus`}[l.mode] || taxes),
+    l.total != null && el('li', {class: 'sum'}, el('span', {}, l.mode === 'inconnu' ? 'Total, port compris' : 'Total livré'), el('span', {}, l.about ? '≈ ' + money(Math.round(l.total)) : money(l.total)))];
+}
+const deliveryNote = p => ({
+  caisse: 'Estimation pour un vêtement seul : la boutique ajoute droits et TVA au paiement, sauf s\'ils sont déjà dans son prix.',
+  livraison: 'Estimation pour un vêtement seul : droits et TVA se paient au transporteur, qui peut ajouter ses frais.',
+  inconnu: 'La boutique ne dit pas clairement si droits et TVA sont compris pour la France. Vérifie au paiement.',
+})[landed(p, rates).mode];
 let toastTimer;
 function toast(text, ms = 3500, act, label = 'Annuler') {
   $('#toast').replaceChildren(el('span', {}, text), ...(act ? [el('button', {onclick: () => { $('#toast').hidden = true; act(); }}, label)] : []));
@@ -76,7 +95,7 @@ function when(iso) {
 async function loadCatalog(force) {
   const fresh = await fetchCatalog(force ? 'reload' : 'no-cache', force ? null : etag);
   if (!fresh) return false;
-  ({products: catalog, etag, updated} = fresh);
+  ({products: catalog, etag, updated, rates} = fresh);
   applyLive(await store.get('live'));
   return true;
 }
@@ -361,7 +380,7 @@ function heart(p) {
 }
 function tile(p, state, gone) {
   return el('div', {class: 'item' + (gone ? ' gone' : '')}, photo(p, 400), el('span', {class: 'cut'}, `−${p.discount} %`),
-    el('div', {class: 'text'}, el('strong', {}, p.brand || p.source), el('div', {class: 'name'}, p.title), el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price))), state && el('div', {class: 'state'}, state)),
+    el('div', {class: 'text'}, el('strong', {}, p.brand || p.source), el('div', {class: 'name'}, p.title), el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), delivered(p, true)), state && el('div', {class: 'state'}, state)),
     el('button', {class: 'hit', 'aria-label': `${p.brand} ${p.title}, ${money(p.price)}`.trim(), onclick: () => openProduct(p)}), heart(p));
 }
 const advice = (p, same) => adviceFor(p, {catalog, marks, settings, same});
@@ -772,8 +791,7 @@ function openProduct(p) {
         row('Tu économises', money(p.old_price - p.price)),
         p.look?.length && row('Couleur, vue sur la photo', p.look[0]),
         row('Vendu par', p.source + (site?.from ? ` (${site.from})` : ''))),
-      site?.from && el('p', {class: 'note'}, p.price <= 150 ? 'Hors Union européenne : compte un droit de douane de 3 € par type d\'article, plus de petits frais de traitement. Certaines boutiques les incluent déjà.'
-        : 'Hors Union européenne : au-dessus de 150 €, des droits de douane s\'ajoutent. Vérifie au paiement si la boutique les inclut.'),
+      el('h2', {class: 'sub'}, 'Prix livré'), el('ul', {class: 'bill'}, ...deliveryRows(p, row)), deliveryNote(p) && el('p', {class: 'note'}, deliveryNote(p)),
       wear,
       strip('Le même, ailleurs', same, q => `Chez ${q.source}`), strip('Dans le même style', similar, () => null),
       el('h2', {class: 'sub'}, 'Comparer en seconde main'), el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: `https://www.vinted.fr/catalog?search_text=${words}`, target: '_blank', rel: 'noopener'}, 'Vinted'), el('a', {class: 'btn alt', href: `https://www.grailed.com/shop?query=${words}`, target: '_blank', rel: 'noopener'}, 'Grailed')),

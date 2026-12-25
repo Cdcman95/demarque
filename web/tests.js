@@ -6,6 +6,7 @@ import {DEFAULTS, buildRecap, recapText, suits, tired, worth} from './mine.js';
 import {STARTERS, isStrong, prestige, tierOf, worldOf} from './brands.js';
 import {harmony, outfit} from './fits.js';
 import {createKeys, makeCode, send} from './push.js';
+import {importCost, landed, readCart, roundest, survey} from './shipping.js';
 import {features, rank, score, seeded, topTastes, train} from './taste.js';
 import {compress, dot, principalAxes, unit} from './vision.js';
 
@@ -197,6 +198,31 @@ export const TESTS = {
     if (Math.abs(axes[0][0]) < .7) throw Error('le premier axe ne suit pas la plus grande variation');
     const c = compress(list[0], {mean, axes});
     if (Math.abs(Math.hypot(...c) - 127) > 2) throw Error('longueur perdue');
+  },
+  'prix livré'() {
+    const rates = {'Slam Jam': {fee: 13, free: 200}, Albam: {fee: 25, free: null}, Goodhood: {fee: null, free: null}, 'END.': {fee: 7.99, free: 140}, 'size?': {fee: 5, free: null}};
+    const of = (source, price) => { const l = landed({source, price}, rates); return [l.total, l.mode, l.about]; };
+    same(of('Slam Jam', 100), [113, 'ue', false], 'UE, port payant');
+    same(of('Slam Jam', 200), [200, 'ue', false], 'UE, port offert au seuil');
+    same(of('Albam', 100), [155.6, 'livraison', true], 'taxes à la livraison');
+    same(of('END.', 100), [107.99, 'inconnu', false], 'taxes inconnues, non comptées');
+    same(of('size?', 150), [155, 'compris', false], 'compris jusqu\'à 150 €');
+    same(landed({source: 'size?', price: 200}, rates).mode, 'livraison', 'plus au-delà');
+    same(of('Goodhood', 100), [null, 'compris', false], 'port inconnu : aucun total inventé');
+    same(of('Goodhood', 300), [300, 'compris', false], 'port offert annoncé');
+    same(landed({source: 'Boutique disparue', price: 50}, undefined).total, null, 'boutique inconnue');
+    same(importCost(200, 0), {duty: 24, handling: 2, vat: 44.8, total: 70.8}, 'droit normal au-delà de 150 €');
+  },
+  async 'relevé des frais de port'() {
+    const option = (title, amount) => ({title, totals: [{type: 'total', amount}]});
+    const cart = o => ({currency: 'EUR', totals: [{type: 'subtotal', amount: 9000}], fulfillment: {methods: [{type: 'shipping', groups: o ? [{options: o}] : []}]}});
+    same(readCart(cart([option('Express', 2500), option('Retrait en magasin', 0), option('Standard', 1300)])).fee, 13, 'le moins cher, hors magasin');
+    same(readCart(cart()), null, 'sans option');
+    same(roundest(187, 212), 200, 'seuil rond');
+    const list = [40, 80, 120, 149, 151, 210, 400].map(price => ({source: 'X', price})), ask = free => async p => ({price: p.price, fee: free && p.price >= free ? 0 : 9});
+    same(await survey('X', list, 'j', ask(150), 0), {at: 'j', fee: 9, free: 150}, 'seuil retrouvé');
+    same(await survey('X', list, 'j', ask(0), 0), {at: 'j', fee: 9, free: null}, 'jamais offert');
+    same(await survey('X', list, 'j', async () => null, 0), null, 'boutique muette');
   },
   'goût appris sur les images seules'() {
     const rng = seeded(7), axis = unit(Array.from({length: 64}, () => rng() - .5));

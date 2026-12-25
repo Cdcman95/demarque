@@ -34,7 +34,7 @@ export async function fetchCatalog(cache = 'no-cache', known = null) {
     const v = new Int8Array(bin, i * DIMS, DIMS);
     if (v.some(x => x)) p.vec = v;
   });
-  return {products, etag, updated: data.updated || data.date};
+  return {products, etag, rates: data.rates || {}, updated: data.updated || data.date};
 }
 
 // Le même article, nettement moins cher ailleurs, dans une de tes tailles et sans douane en plus.
