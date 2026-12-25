@@ -3,6 +3,7 @@
 import {readFile, writeFile} from 'node:fs/promises';
 import {collectAll, merge} from '../web/catalog.js';
 import {SITES} from '../web/sites.js';
+import {refreshRates} from '../web/shipping.js';
 import {DIMS, compress, principalAxes} from '../web/vision.js';
 
 const WEB = new URL('../web/', import.meta.url);
@@ -28,12 +29,21 @@ async function previous(name) {
 }
 
 const oldFile = await previous('products.json');
-const old = oldFile ? JSON.parse(oldFile).products : [];
+const before = oldFile ? JSON.parse(oldFile) : {}, old = before.products || [];
 const oldVectors = await previous('vectors.bin');
 
+// Frais de port : tout au premier passage, puis quelques boutiques par jour. Un échec garde les anciens tarifs.
+async function shippingRates(products) {
+  const known = before.rates || {}, rates = await refreshRates(known, products, today, {limit: Object.keys(known).length ? 25 : 200})
+    .catch(e => (console.log(`::warning::Frais de port non relevés : ${e.message}`), known));
+  console.log(`Frais de port connus : ${Object.values(rates).filter(r => r.fee != null).length} boutiques`);
+  return rates;
+}
+
 // Simple changement de l'app le même jour : on republie sans redéranger les boutiques.
-if (process.env.GITHUB_EVENT_NAME === 'push' && oldVectors?.length === old.length * DIMS && JSON.parse(oldFile).date === today) {
-  await writeFile(new URL('products.json', WEB), oldFile);
+if (process.env.GITHUB_EVENT_NAME === 'push' && oldVectors?.length === old.length * DIMS && before.date === today) {
+  if (!before.rates) before.rates = await shippingRates(old);
+  await writeFile(new URL('products.json', WEB), JSON.stringify(before));
   await writeFile(new URL('vectors.bin', WEB), oldVectors);
   console.log(`Collecte du jour reprise telle quelle : ${old.length} articles`);
   process.exit(0);
@@ -87,7 +97,7 @@ products.forEach((p, i) => {
   bin.set(known.v, i * DIMS);
   if (known.look?.length) p.look = known.look;
 });
-await writeFile(new URL('products.json', WEB), JSON.stringify({date: today, updated: new Date().toISOString(), products}));
+await writeFile(new URL('products.json', WEB), JSON.stringify({date: today, updated: new Date().toISOString(), rates: await shippingRates(products), products}));
 await writeFile(new URL('vectors.bin', WEB), bin);
 
 const report = {date: today, articles: products.length, photos_analysees: products.filter(p => vectors.get(p.id)?.image === p.image).length,
