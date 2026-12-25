@@ -1,8 +1,8 @@
-# Matin et fin d'après-midi : collecte les soldes, analyse les photos, publie l'app sur GitHub Pages.
+# Deux fois par jour environ : collecte les soldes, analyse les photos, publie l'app sur GitHub Pages.
 name: Soldes du jour
 on:
   schedule:
-    - cron: "17 5,16 * * *"   # heure UTC : 6 h 17 et 17 h 17 à Paris en hiver
+    - cron: "23 4-19 * * *"   # un essai par heure, car GitHub en saute ; on ne collecte que si les prix ont plus de 9 h
   workflow_dispatch:          # bouton « Run workflow » : collecte complète à la main
   push:
     branches: [main]
@@ -17,7 +17,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      go: ${{ steps.age.outputs.go }}
+    steps:
+      - id: age
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          URL="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/products.json"
+          go=true
+          if [ "$EVENT" = schedule ]; then
+            updated=$(curl -sfL --compressed --max-time 60 "$URL" | grep -oE '"updated":"[^"]+"' | head -1 | cut -d'"' -f4 || true)
+            if [ -n "$updated" ] && [ $(( $(date +%s) - $(date -d "$updated" +%s) )) -lt 32400 ]; then go=false; fi
+            echo "Dernière collecte : ${updated:-inconnue}, collecter : $go"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
   collect:
+    needs: check
+    if: needs.check.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:

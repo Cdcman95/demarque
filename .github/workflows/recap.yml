@@ -1,0 +1,35 @@
+# Récap du soir : dès 18 h à Paris, un signal vide part vers les appareils reliés.
+name: Récap du soir
+on:
+  schedule:
+    - cron: "11,31,51 16-19 * * *"   # plusieurs essais, car GitHub en saute parfois ; un seul envoi par jour
+  workflow_dispatch:                  # bouton « Run workflow » : envoi immédiat, pour essayer
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recap
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node recap.mjs
+        working-directory: robot
+        env:
+          PUSH: ${{ secrets.PUSH }}
+      - name: Noter l'envoi du jour
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add robot/recap.json 2>/dev/null || true
+          git diff --cached --quiet || (git commit -qm "Récap du $(date +%F)" && git pull -q --rebase && git push -q)
