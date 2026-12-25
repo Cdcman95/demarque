@@ -28,7 +28,7 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil((async () => {
     const [open] = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
-    if (!open) return self.clients.openWindow('./#recap');
+    if (!open) return self.clients.openWindow('./#drops');
     open.postMessage('recap');
     return open.focus();
   })());

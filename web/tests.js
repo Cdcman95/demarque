@@ -1,8 +1,10 @@
 // Tests hors ligne, sur des cas réels rencontrés dans les boutiques.
 // Lancés par le robot (node --test) avant chaque collecte ; utilisables aussi dans un navigateur.
-import {findBrand, findCategory, finish, isMenswear, merge, normalizeSize, parse} from './catalog.js';
+import {canon, findBrand, findCategory, finish, isMenswear, merge, normalizeSize, parse} from './catalog.js';
 import {advise, benchmarks, dealScore, inflated, lookalikes, priceLine, suggestTarget, topDeals} from './deals.js';
-import {DEFAULTS, buildRecap, recapText} from './mine.js';
+import {DEFAULTS, buildRecap, recapText, suits, tired, worth} from './mine.js';
+import {STARTERS, isStrong, prestige, tierOf, worldOf} from './brands.js';
+import {harmony, outfit} from './fits.js';
 import {createKeys, makeCode, send} from './push.js';
 import {features, rank, score, seeded, topTastes, train} from './taste.js';
 import {compress, dot, principalAxes, unit} from './vision.js';
@@ -58,6 +60,8 @@ export const TESTS = {
   'lecture d\'un produit'() {
     const p = parse('Test', product());
     same([p.price, p.old_price, p.discount, p.sizes, p.brand, p.category], [50, 200, 75, ['M'], 'Herno', 'Vestes'], 'champs');
+    const dsm = parse('Test', product({title: 'Craig Green - Men\'s Quilt Jacket', url: 'https://x.fr/products/a'}));
+    same([dsm.brand, dsm.title], ['Craig Green', 'Quilt Jacket'], 'marque avant « Men\'s »');
     same(parse('Test', product({title: 'Kids Wool Jacket'})), null, 'enfant');
     same(parse('Test', product({title: 'Wmns Wool Jacket'})), null, 'femme');
     const v = product().variants[0];
@@ -130,6 +134,45 @@ export const TESTS = {
     const byId = new Map(catalog.map(x => [x.id, x])), t = recapText(one, byId);
     same([t.title.replace(/\s/g, ' '), t.body.split('\n').length], ['Alerte : Y à 80 €', 2], 'texte de la notification');
     same(recapText({ids: [], news: {hits: [], drops: []}}, byId).body, 'Rien de nouveau à tes critères ce soir.', 'soir vide');
+  },
+  'niveau des marques'() {
+    const p = (brand, more) => ({brand, category: 'Vestes', old_price: 100, price: 50, discount: 50, sizes: ['M'], source: 'S', ...more});
+    same([tierOf(p('Stone Island')), tierOf(p('Kappa')), tierOf(p('Luke 1977')), tierOf(p('Inconnue')), tierOf(p('Inconnue', {old_price: 400}))], [3, 1, 0, 1, 2], 'niveaux');
+    same([worldOf(p('A Bathing Ape')), worldOf(p('Neighborhood')), worldOf(p('Inconnue'))], ['street', 'japon', null], 'univers');
+    same(STARTERS.filter(b => canon(b) !== b), [], 'même écriture que dans la collecte');
+    same(STARTERS.filter(b => !isStrong(b)), [], 'les marques proposées à l\'accueil sont toutes fortes');
+    if (!(prestige(p('Stone Island')) > prestige(p('HUF')) && prestige(p('HUF')) > prestige(p('Kappa')))) throw Error('ordre de prestige');
+    same(finish([{...p('Gym King'), title: 'a'}, {...p('Stone Island'), title: 'b'}]).map(x => x.brand), ['Stone Island'], 'basiques retirés de la collecte');
+  },
+  'ce qui passe tes filtres'() {
+    const p = (brand, discount, more) => ({brand, category: 'Vestes', old_price: 300, price: 100, discount, sizes: ['M'], source: 'S', ...more}), s = {...DEFAULTS, min_discount: 65};
+    same([suits(p('Stone Island', 52), s), suits(p('HUF', 52), s), suits(p('HUF', 70), s), suits(p('Stone Island', 45), s)], [true, false, true, false], 'seuil à part pour les marques fortes');
+    same([suits(p('Kappa', 70), s), suits(p('Kappa', 70), {...s, favs: ['Kappa']}), suits(p('Kappa', 70), {...s, level: 'tout'})], [false, true, true], 'une favorite passe toujours');
+    same([suits(p('HUF', 70), {...s, level: 'fortes'}), suits(p('HUF', 70), {...s, auto: ['HUF']})], [false, false], 'niveau et marque écartée');
+    if (!(worth(p('Stone Island', 60), {marks: new Map(), model: null, settings: s}) > worth(p('Kappa', 60), {marks: new Map(), model: null, settings: s}))) throw Error('la marque forte doit passer devant');
+  },
+  'marques écartées'() {
+    const no = (brand, n, action = 'nope') => Array.from({length: n}, () => ({action, product: {brand}}));
+    const all = [...no('Makia', 9), ...no('Stone Island', 20), ...no('HUF', 9), ...no('HUF', 1, 'like'), ...no('Volcom', 7), ...no('Obey', 9), ...no('Edwin', 9), ...no('', 30)];
+    same(tired(all, {...DEFAULTS, keep: ['Obey'], favs: ['Edwin']}), ['Makia'], 'seulement les refus répétés, jamais les fortes, favorites ou gardées');
+  },
+  'tenue complète'() {
+    const p = (id, category, look, brand, price = 50) => ({id, category, look: [look], brand, price, old_price: price * 2, title: 't', discount: 50, sizes: ['M'], source: 'S'});
+    const veste = p('v', 'Vestes', 'kaki', 'Stone Island'), pool = [p('p1', 'Pantalons', 'violet', 'A'), p('p2', 'Pantalons', 'noir', 'B'), p('t1', 'T-shirts', 'rouge', 'C'), p('t2', 'T-shirts', 'blanc', 'D'), p('s', 'Shorts', 'noir', 'E'), veste];
+    const f = outfit(veste, pool);
+    same([f.pieces.map(x => x.id), f.total, f.saved], [['v', 't2', 'p2'], 150, 150], 'couche, haut, bas, couleurs accordées, pas de short sous une veste');
+    if (outfit(veste, pool, () => .5, 1).pieces.map(x => x.id).join() === f.pieces.map(x => x.id).join()) throw Error('« autre idée » doit changer la tenue');
+    same([harmony('rouge', 'vert') < .3, harmony('kaki', 'noir')], [true, 1], 'accords');
+  },
+  'duels'() {
+    const v = i => Array.from({length: 64}, (_, k) => k === i ? 127 : 0), item = (i, k) => ({id: k, source: 'X', category: 'Vestes', brand: '', title: '', price: 100, discount: 60, vec: v(i)});
+    const w = train(Array.from({length: 12}, (_, k) => [{product: item(1, k), action: 'plus'}, {product: item(2, k), action: 'moins'}]).flat());
+    if (!(score(w, item(1)) > .6 && score(w, item(2)) < .4)) throw Error('un duel doit apprendre');
+  },
+  'classement par valeur'() {
+    const items = Array.from({length: 100}, (_, i) => ({id: i, source: 'S', brand: 'B' + i % 20, category: 'C' + i % 3, title: 't', price: 50, discount: 60}));
+    const out = rank(items, null, 20, seeded(4), p => p.id >= 60 ? 1 : 0);
+    if (out.filter(p => p.id >= 60).length < 17) throw Error('les pièces de valeur doivent dominer');
   },
   async 'signal de notification'() {
     const keys = await createKeys(), now = Date.parse('2027-01-20T18:00:00Z');

@@ -1,8 +1,10 @@
+import {BRAND_QUERIES, LEVELS, STARTERS, WORLDS, isKnown, isStrong, prestige, tierOf, worldOf} from './brands.js';
 import {CATEGORIES, LETTER_SIZES, collectAll, details, finish, memory, normalizeSize} from './catalog.js';
-import {benchmarks, dropped, lookalikes, money, priceLine, suggestTarget, topDeals} from './deals.js';
+import {benchmarks, dealScore, dropped, lookalikes, money, priceLine, suggestTarget, usual} from './deals.js';
+import {outfit} from './fits.js';
 import {SITE, SITES} from './sites.js';
 import {MIN_SWIPES, rank, score, topTastes, train} from './taste.js';
-import {DEFAULTS, adviceFor, allowed, buildRecap, fetchCatalog, fits as fitsRule, localDate, suits} from './mine.js';
+import {DEFAULTS, adviceFor, allowed, buildRecap, fetchCatalog, fits as fitsRule, liked, localDate, loves, suits, tired, worth} from './mine.js';
 import {createKeys, makeCode} from './push.js';
 import * as store from './store.js';
 
@@ -13,7 +15,7 @@ const LIVE_QUERIES = ['jackets coats', 'knitwear hoodies', 't-shirts shirts polo
 let catalog = [], byId = new Map(), updated = null, etag = null;   // articles en promo
 let settings = DEFAULTS, swipes = new Map(), model = null;         // ce que l'app sait de toi
 let queue = [], history = [], remaining = 0, since = 0;            // pile en cours
-let updating = null;
+let updating = null, quiet = false;
 let marks = new Map();                                             // prix habituels par marque et catégorie
 let alerts = {};                                                   // prix d'alerte : id → {target, at, product, told}
 let follows = [];                                                  // recherches suivies : {q, cat, seen: [ids]}
@@ -29,6 +31,8 @@ function el(tag, props = {}, ...children) {
   e.append(...children.filter(c => c != null && c !== false));
   return e;
 }
+// Remplace le contenu en ignorant les morceaux absents.
+const put = (box, ...children) => box.replaceChildren(...children.filter(c => c != null && c !== false));
 const icon = act => { const s = $(`[data-act=${act}] svg, #icon-${act}`).cloneNode(true); s.removeAttribute('id'); s.removeAttribute('hidden'); return s; };
 const count = n => n.toLocaleString('fr-FR');
 const plural = (n, one, many) => `${count(n)} ${n > 1 ? many : one}`;
@@ -53,11 +57,14 @@ function photo(p, width) {
 }
 const price = p => el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price)), el('em', {}, `−${p.discount} %`));
 let toastTimer;
-function toast(text, ms = 3500, undoIt) {
-  $('#toast').replaceChildren(el('span', {}, text), ...(undoIt ? [el('button', {onclick: () => { $('#toast').hidden = true; undoIt(); }}, 'Annuler')] : []));
+function toast(text, ms = 3500, act, label = 'Annuler') {
+  $('#toast').replaceChildren(el('span', {}, text), ...(act ? [el('button', {onclick: () => { $('#toast').hidden = true; act(); }}, label)] : []));
   $('#toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, ms);
 }
+const buzz = ms => { try { navigator.vibrate?.(ms); } catch {} };
+const sum = list => list.reduce((a, b) => a + b, 0);
+const dayAgo = n => localDate(new Date(Date.now() - n * 864e5));
 function when(iso) {
   if (!iso) return 'jamais';
   const d = new Date(iso), time = d.toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'});
@@ -84,13 +91,39 @@ function applyLive(live) {
     }
     updated = live.at;
   }
-  marks = benchmarks(catalog);
+  marks = benchmarks(catalog); values.clear();
 }
 const matches = (p, s = settings) => suits(p, s), fits = p => fitsRule(p, settings);
-const learn = () => { model = train([...swipes.values()]); };
+// Intérêt d'une pièce pour toi, gardé en mémoire tant que rien ne change.
+const values = new Map();
+function value(p) {
+  let v = values.get(p.id);
+  if (v === undefined) values.set(p.id, v = worth(p, {marks, model, settings}));
+  return v;
+}
+function learn(announce) {
+  model = train([...swipes.values()]); values.clear();
+  // Une marque refusée encore et encore n'est plus proposée.
+  const auto = tired(swipes.values(), settings), added = auto.filter(b => !settings.auto.includes(b));
+  if (auto.join() === settings.auto.join()) return;
+  settings = {...settings, auto}; store.set('settings', settings);
+  if (announce && added.length) toast(`J'écarte ${added.join(', ')} : tu dis toujours non.`, 6000, () => keepBrand(added[0]), 'La garder');
+}
+function keepBrand(brand) {
+  saveSettings({auto: settings.auto.filter(b => b !== brand), keep: [...new Set([...settings.keep, brand])]});
+  refreshView(); toast(`${brand} reste dans ton fil.`);
+}
+function star(brand) {
+  const on = !settings.favs.includes(brand);
+  saveSettings({favs: on ? [...settings.favs, brand] : settings.favs.filter(b => b !== brand), auto: settings.auto.filter(b => b !== brand),
+    brands: {...settings.brands, hidden: settings.brands.hidden.filter(b => b !== brand)}});
+  buzz(10);
+  return on;
+}
 function saveSettings(change) {
   settings = {...settings, ...change};
   store.set('settings', settings);
+  values.clear();
   queue = [];                    // la pile sera refaite avec les nouveaux critères
 }
 
@@ -110,7 +143,9 @@ function showBrand() {
   const brand = brandOf(), hidden = !allowed(settings.brands, brand);
   if (!brand) return location.replace('#decouvrir');
   // Ici la marque a été demandée : on ignore le choix des marques et des boutiques, pas les tailles ni la remise.
-  const open = {...settings, brands: DEFAULTS.brands, shops: DEFAULTS.shops, cats: []};
+  const open = {...settings, brands: DEFAULTS.brands, shops: DEFAULTS.shops, cats: [], level: 'tout', auto: []}, fav = settings.favs.includes(brand);
+  $('#brandStar').textContent = fav ? '★ Dans tes marques' : '☆ Ajouter à mes marques';
+  $('#brandStar').onclick = () => { toast(star(brand) ? `${brand} passe en premier partout.` : `${brand} retirée de tes marques.`); showBrand(); };
   const every = catalog.filter(p => p.brand === brand), mine = every.filter(p => matches(p, open)), base = brandAll ? every : mine;
   const cats = CATEGORIES.filter(c => base.some(p => p.category === c));
   if (!cats.includes(brandCat)) brandCat = '';
@@ -134,23 +169,28 @@ function showBrand() {
 }
 
 /* Découvrir */
+const seen = id => { const a = swipes.get(id)?.action; return !!a && a !== 'plus'; };
+// Les fils de l'écran Swiper.
+const DECKS = {
+  toi: ['Pour toi', () => true], favs: ['Mes marques', p => loves(p, settings)], fortes: ['Marques fortes', p => tierOf(p) === 3],
+  neuf: ['Nouveau', p => p.since >= dayAgo(1)], street: [WORLDS.street], tech: [WORLDS.tech], japon: [WORLDS.japon], luxe: [WORLDS.luxe], skate: [WORLDS.skate], work: [WORLDS.work],
+  fou: ['−70 % et plus', p => p.discount >= 70], mini: ['Moins de 60 €', p => p.price < 60]};
+const deckKey = () => settings.deck === 'favs' && !settings.favs.length || !DECKS[settings.deck] ? 'toi' : settings.deck;
+const inDeck = p => { const k = deckKey(); return DECKS[k][1] ? DECKS[k][1](p) : worldOf(p) === k; };
 function fill() {
-  const items = catalog.filter(p => !swipes.has(p.id) && matches(p));
+  const items = catalog.filter(p => !seen(p.id) && matches(p) && inDeck(p));
   remaining = items.length;
-  queue = rank(items, model);
+  queue = rank(items, model, 40, Math.random, p => .55 * prestige(p) + .45 * dealScore(marks, p) + (loves(p, settings) ? .35 : 0));
   since = 0;
 }
 function chip(text, open, on) { return el('button', {class: on ? 'on' : '', onclick: open}, text); }
 const ruleLabel = (rule, one, many) => rule.mode === 'only' ? plural(rule.only.length, one, many)
   : rule.hidden.length ? plural(rule.hidden.length, 'masquée', 'masquées') : 'toutes';
-function drawFilters() {
-  const s = settings;
-  $('#filters').replaceChildren(
-    chip(`Marques : ${ruleLabel(s.brands, 'choisie', 'choisies')}`, () => openPicker('brands'), s.brands.mode === 'only' || s.brands.hidden.length),
-    chip(s.cats.length ? s.cats.join(', ') : 'Toutes les pièces', () => location.hash = 'reglages', s.cats.length),
-    chip(s.sizes.length ? `Taille ${s.sizes.join(', ')}` : 'Toutes tailles', () => location.hash = 'reglages'),
-    chip(`Dès −${s.min_discount} %`, () => location.hash = 'reglages'),
-    chip(`Boutiques : ${ruleLabel(s.shops, 'choisie', 'choisies')}`, () => openPicker('shops'), s.shops.mode === 'only' || s.shops.hidden.length));
+function drawDecks() {
+  const now = deckKey(), keys = Object.keys(DECKS).filter(k => k !== 'favs' || settings.favs.length);
+  $('#decks').replaceChildren(...keys.map(k => { const b = chip(DECKS[k][0], () => { history = []; saveSettings({deck: k}); drawDecks(); draw(); }, k === now); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', k === now); return b; }));
+  const on = $('#decks .on'); if (on) $('#decks').scrollLeft = on.offsetLeft - 70;
+  const s = settings; $('#filterBtn .dotOn').hidden = !(s.cats.length || s.max_price || s.level !== DEFAULTS.level || s.min_discount !== DEFAULTS.min_discount);
 }
 function draw() {
   if (!queue.length) fill();
@@ -161,10 +201,11 @@ function draw() {
   const brand = queue[0]?.brand;
   $('#hide').disabled = !brand; $('#hide').setAttribute('aria-label', brand ? `Masquer ${brand}` : 'Masquer la marque'); $('#hide').title = brand ? `Masquer ${brand}` : '';
   if (!queue.length) {
-    const narrow = catalog.some(p => !swipes.has(p.id));
-    deck.replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Tu as tout vu.'),
+    const narrow = catalog.some(p => !seen(p.id)), all = deckKey() === 'toi';
+    deck.replaceChildren(el('div', {class: 'empty'}, el('h2', {}, all ? 'Tu as tout vu.' : `Plus rien dans « ${DECKS[deckKey()][0]} ».`),
       el('p', {}, narrow ? 'Cherche de nouveaux articles, ou élargis tes filtres.' : 'Reviens après la prochaine collecte.'),
-      el('button', {class: 'btn', onclick: update}, 'Mettre à jour'), el('a', {class: 'link', href: '#reglages'}, 'Modifier mes filtres')));
+      all ? el('button', {class: 'btn', onclick: () => update()}, 'Mettre à jour') : el('button', {class: 'btn', onclick: () => { saveSettings({deck: 'toi'}); drawDecks(); draw(); }}, 'Revenir à Pour toi'),
+      el('button', {class: 'link', onclick: openFilters}, 'Modifier mes filtres')));
     return;
   }
   // Garde la carte déjà affichée dessous : pas de clignotement entre deux swipes.
@@ -194,6 +235,8 @@ function extend(box, p) {
   mini.src = photoUrl(p, 65);
   box.prepend(mini);
 }
+const lastSize = p => p.sizes.length === 1 && settings.sizes.includes(p.sizes[0]) ? p.sizes[0] : null;
+const sizePills = p => [...p.sizes].sort(bySize).slice(0, 6).map(z => el('i', {class: settings.sizes.includes(z) ? 'mine' : ''}, z));
 function card(p) {
   const a = advice(p);
   const picture = photo(p, 1080);
@@ -201,11 +244,13 @@ function card(p) {
   const c = el('article', {class: 'card', 'data-id': p.id}, picture,
     el('div', {class: 'text'},
       el('div', {class: 'tags'},
+        loves(p, settings) ? el('div', {class: 'tag fav'}, '★ Ta marque') : null,
+        lastSize(p) && el('div', {class: 'tag hot'}, `Dernière taille : ${lastSize(p)}`),
         a.kind !== 'ok' ? el('div', {class: 'tag is-' + a.kind}, a.short.includes('habituel') ? a.title : a.short) : p.since === localDate() && el('div', {class: 'tag new'}, 'Nouveau'),
-        p.discovery ? el('div', {class: 'tag'}, 'Découverte') : p.match != null && el('div', {class: 'tag'}, `${p.match} % ton style`)),
+        p.match >= 65 ? el('div', {class: 'tag'}, `${p.match} % ton style`) : p.discovery && el('div', {class: 'tag'}, 'Découverte')),
       p.brand ? el('a', {class: 'big', href: hash(p.brand), draggable: 'false', 'aria-label': `Voir tout ${p.brand}`}, p.brand) : el('div', {class: 'big'}, p.source),
       el('div', {class: 'name'}, p.title), price(p),
-      el('div', {class: 'where'}, `${[...p.sizes].sort(bySize).join(' · ')}  chez ${p.source}`)),
+      el('div', {class: 'where'}, ...sizePills(p), el('span', {}, `chez ${p.source}`))),
     ...['like', 'nope', 'super'].map(k => el('div', {class: 'stamp ' + k}, el('span', {}, icon(k)))));
   drag(c, p);
   return c;
@@ -252,7 +297,7 @@ function swipe(action) {
   if (!queue.length || !c) return;
   const p = queue.shift();
   history = [...history.slice(-49), p];
-  remember(p, action);
+  remember(p, action); buzz(action === 'super' ? [12, 40, 20] : 8);
   remaining--; since++;
   c.removeAttribute('id'); c.classList.add('settle', 'gone'); c.inert = true;
   c.querySelector('.stamp.' + action).style.opacity = 1;
@@ -263,13 +308,38 @@ function swipe(action) {
   // Réapprend régulièrement ; la carte déjà visible reste en place, la suite est retriée.
   if (since >= (swipes.size < 200 ? 5 : 15)) setTimeout(() => {
     const wasLearning = !model;
-    learn();
+    learn(true);
     const keep = queue.slice(0, 2), ids = new Set(keep.map(k => k.id));
     fill();
     queue = [...keep, ...queue.filter(q => !ids.has(q.id))];
     if (wasLearning && model) toast('C\'est parti : les articles sont maintenant triés selon tes goûts.');
   }, 380);
+  if (action !== 'nope') celebrate(p, action); else refuse(p);
   if (!model && swipes.size < MIN_SWIPES && swipes.size % 3 === 0) toast(`Encore ${MIN_SWIPES - swipes.size} swipes et je commence à cerner ton style.`, 2200);
+}
+// Trois refus de suite pour une marque : on propose de la masquer.
+const noes = new Map();
+function refuse(p) {
+  if (!p.brand || loves(p, settings)) return;
+  const n = (noes.get(p.brand) || 0) + 1; noes.set(p.brand, n);
+  if (n === 3) toast(`Encore non à ${p.brand}.`, 5000, () => hideBrand(p.brand), 'Masquer la marque');
+}
+// Une pièce forte, à un vrai bon prix, que tu aimes : ça se fête. Rarement, pour que ça compte.
+let lastMatch = 0;
+function celebrate(p, action) {
+  noes.delete(p.brand);
+  const q = byId.get(p.id), u = q && usual(marks, q);
+  if (!q || Date.now() - lastMatch < (action === 'super' ? 0 : 10 * 6e4) || tierOf(q) < 3 || !(action === 'super' || u && q.price < u * .7)) return;
+  lastMatch = Date.now();
+  const close = () => $('#match').close();
+  setTimeout(() => {
+    if ($('#decouvrir').hidden || document.querySelector('dialog[open]')) return;
+    put($('#matchBody'), photo(q, 700), el('div', {class: 'text'}, el('h2', {id: 'matchTitle'}, 'Belle prise.'), el('p', {}, `${q.brand} à ${money(q.price)} au lieu de ${money(q.old_price)}.`),
+      lastSize(q) && el('p', {class: 'bad'}, `C'est la dernière taille : ${lastSize(q)}.`),
+      el('a', {class: 'btn', href: safe(q.url), target: '_blank', rel: 'noopener', onclick: close}, `Voir chez ${q.source}`),
+      el('button', {class: 'btn alt', onclick: () => { close(); openProduct(q); }}, 'Composer la tenue'), el('button', {class: 'link', onclick: close}, 'Continuer à swiper')));
+    $('#match').showModal(); buzz([15, 60, 15]);
+  }, 300);
 }
 function undo() {
   const p = history.pop();
@@ -280,14 +350,19 @@ function undo() {
 }
 
 /* Grilles */
-function tile(p, state, gone) {
-  return el('button', {class: 'item' + (gone ? ' gone' : ''), onclick: () => openProduct(p)}, photo(p, 400),
-    el('div', {class: 'text'}, el('strong', {}, p.brand || p.source), el('div', {class: 'name'}, p.title), price(p), state && el('div', {class: 'state'}, state)));
+function heart(p) {
+  const on = () => { const s = swipes.get(p.id); return !!s && liked(s); };
+  const b = el('button', {class: 'heart', 'aria-label': `J'aime ${p.title}`, 'aria-pressed': String(on())}, icon('like'));
+  b.onclick = () => {
+    if (on()) { swipes.delete(p.id); store.deleteSwipe(p.id); badge(); } else { remember(p, 'like'); buzz(8); }
+    b.setAttribute('aria-pressed', on()); queue = queue.filter(q => q.id !== p.id);
+  };
+  return b;
 }
-function showTop() {
-  const items = topDeals(catalog.filter(p => matches(p) && swipes.get(p.id)?.action !== 'nope'), marks, model ? p => score(model, p) : undefined);
-  $('#topGrid').replaceChildren(...items.map(p => tile(p, advice(p).short)));
-  if (!items.length) $('#topGrid').append(el('p', {class: 'note'}, 'Aucune affaire avec tes filtres du moment.'));
+function tile(p, state, gone) {
+  return el('div', {class: 'item' + (gone ? ' gone' : '')}, photo(p, 400), el('span', {class: 'cut'}, `−${p.discount} %`),
+    el('div', {class: 'text'}, el('strong', {}, p.brand || p.source), el('div', {class: 'name'}, p.title), el('div', {class: 'price'}, el('b', {}, money(p.price)), el('s', {}, money(p.old_price))), state && el('div', {class: 'state'}, state)),
+    el('button', {class: 'hit', 'aria-label': `${p.brand} ${p.title}, ${money(p.price)}`.trim(), onclick: () => openProduct(p)}), heart(p));
 }
 const advice = (p, same) => adviceFor(p, {catalog, marks, settings, same});
 
@@ -359,7 +434,7 @@ function alertBox(p) {
     box.replaceChildren(el('div', {class: 'set'}, el('span', {}, reached(p.id, a) ? 'Prix atteint : ' : 'Alerte sous ', el('b', {}, money(a.target))),
       el('button', {class: 'link', onclick: () => { form(a.target); $('#target').select(); }}, 'Modifier'),
       el('button', {class: 'link', onclick: () => { delete alerts[p.id]; saveAlerts(); badge(); form(suggestTarget(p)); }}, 'Retirer')),
-      el('p', {class: 'note'}, 'Tu verras l\'alerte en ouvrant l\'app, dans Mes likes.'));
+      el('p', {class: 'note'}, 'Tu verras l\'alerte en ouvrant l\'app, dans Drops.'));
   };
   alerts[p.id] ? done() : form(suggestTarget(p));
   return box;
@@ -376,7 +451,8 @@ function finds(p, words) {
   const text = fold(`${p.brand} ${p.title} ${p.category} ${p.source} ${p.look?.[0] || ''}`);
   return words.every(w => text.includes(w));
 }
-const followed = f => { const words = wordsOf(f.q); return catalog.filter(p => matches(p) && (!f.cat || p.category === f.cat) && finds(p, words)); };
+const wide = () => ({...settings, level: 'tout', auto: []});   // une recherche précise montre tout
+const followed = f => { const words = wordsOf(f.q); return catalog.filter(p => matches(p, words.length ? wide() : settings) && (!f.cat || p.category === f.cat) && finds(p, words)); };
 const followName = f => [f.q, f.cat].filter(Boolean).join(' · ');
 const saveFollows = () => store.set('follows', follows).catch(() => {});
 function drawFollow() {
@@ -392,26 +468,44 @@ function drawFollow() {
 const drop = s => byId.has(s.id) && dropped(byId.get(s.id).price, s.product.price);
 // Baisses de prix sur les likes, et nouveautés des recherches suivies.
 function news() {
-  const drops = [...swipes.values()].filter(s => s.action !== 'nope' && drop(s));
+  const drops = [...swipes.values()].filter(s => liked(s) && drop(s));
   const hits = Object.keys(alerts).filter(id => reached(id, alerts[id]));
   return {drops, hits, fresh: follows.map(f => { const seen = new Set(f.seen); return followed(f).filter(p => !seen.has(p.id)).length; })};
 }
 
 let results = [], list = [], shown = 0, exploreCat = '';   // list : grille affichée au fil du défilement
+let exploreWorld = '', exploreColor = '', exploreMax = 0;
+const COLORS = {noir: '#111', gris: '#8e8e93', blanc: '#fff', beige: '#d9c6a5', marron: '#6b4226', kaki: '#6b6b3a', 'bleu marine': '#1b2a4a', bleu: '#3b78d8', vert: '#2e8b57', bordeaux: '#6d1a2d', rouge: '#d0021b', orange: '#f5821f', jaune: '#f7cf46', rose: '#f29cb7', violet: '#7d4cc2'};
 function explore() {
-  $('#exploreCats').replaceChildren(...['', ...CATEGORIES].map(c => chip(c || 'Tout', () => { exploreCat = c; explore(); }, c === exploreCat)));
-  const words = wordsOf($('#query').value);
-  results = catalog.filter(p => matches(p) && (!exploreCat || p.category === exploreCat));
+  const pick = (set, v, now) => () => { set(v === now ? '' : v); explore(); };
+  $('#exploreWorlds').replaceChildren(el('a', {class: 'pill', href: '#marques'}, 'Toutes les marques'), ...Object.entries(WORLDS).map(([k, name]) => chip(name, pick(v => exploreWorld = v, k, exploreWorld), k === exploreWorld)));
+  $('#exploreCats').replaceChildren(...CATEGORIES.map(c => chip(c, pick(v => exploreCat = v, c, exploreCat), c === exploreCat)));
+  $('#exploreMore').replaceChildren(...[50, 100, 200].map(n => chip(`Moins de ${n} €`, pick(v => exploreMax = v || 0, n, exploreMax), n === exploreMax)),
+    ...Object.entries(COLORS).map(([c, hex]) => el('button', {class: 'swatch' + (c === exploreColor ? ' on' : ''), style: `--c:${hex}`, 'aria-label': c, title: c, 'aria-pressed': String(c === exploreColor), onclick: pick(v => exploreColor = v, c, exploreColor)})));
+  const words = wordsOf($('#query').value), rules = words.length ? wide() : settings;
+  results = catalog.filter(p => matches(p, rules) && (!exploreCat || p.category === exploreCat) && (!exploreWorld || worldOf(p) === exploreWorld)
+    && (!exploreColor || p.look?.[0] === exploreColor) && (!exploreMax || p.price < exploreMax));
   if (words.length) results = results.filter(p => finds(p, words));
   drawFollow();
-  const by = $('#sort').value, taste = new Map();
-  if (by === 'gout' && model) for (const p of results) taste.set(p, score(model, p));
+  const by = $('#sort').value, deal = new Map();
+  if (by === 'affaire') for (const p of results) deal.set(p, dealScore(marks, p));
   const order = {remise: (a, b) => b.discount - a.discount, prix: (a, b) => a.price - b.price, neuf: (a, b) => (b.since || '').localeCompare(a.since || '') || b.discount - a.discount,
-    gout: model ? (a, b) => taste.get(b) - taste.get(a) : (a, b) => b.discount - a.discount}[by];
+    affaire: (a, b) => deal.get(b) - deal.get(a), gout: (a, b) => value(b) - value(a)}[by];
   results = [...results].sort(order);
+  if (by === 'gout' || by === 'affaire') results = spread(results);
   $('#exploreCount').textContent = results.length ? plural(results.length, 'article', 'articles') : 'Aucun article. Essaie un autre mot ou élargis tes filtres.';
   $('#exploreGrid').replaceChildren(); shown = 0; list = results;
   more();
+}
+// Évite les murs d'une seule marque : trois pièces d'affilée au plus se voient.
+function spread(items, gap = 4) {
+  const out = [], wait = [], recent = [];
+  const push = p => { out.push(p); recent.push(p.brand); if (recent.length > gap) recent.shift(); };
+  for (const p of items) {
+    const i = wait.findIndex(q => !recent.includes(q.brand)); if (i >= 0) push(wait.splice(i, 1)[0]);
+    p.brand && recent.includes(p.brand) && wait.length < 200 ? wait.push(p) : push(p);
+  }
+  return [...out, ...wait];
 }
 function more() {
   const main = $('main:not([hidden])'), grid = main?.querySelector('.endless');
@@ -421,8 +515,10 @@ function more() {
   // L'observateur ne prévient qu'aux changements : on complète si le bas reste visible.
   requestAnimationFrame(() => { if (main.querySelector('.more').getBoundingClientRect().top < innerHeight + 600) more(); });
 }
+let likeTab = 'tous';
 function showLikes() {
-  const items = [...swipes.values()].filter(s => s.action !== 'nope').sort((a, b) => b.at - a.at);
+  let items = [...swipes.values()].filter(liked).sort((a, b) => b.at - a.at);
+  const total = items.length;
   const tastes = topTastes(model);
   $('#tastes').textContent = !items.length ? 'Swipe à droite ce qui te plaît, tu le retrouveras ici.'
     : tastes.length ? `Ton style, pour l'instant : ${tastes.join(', ')}.` : 'Continue à swiper pour que ton style se dessine.';
@@ -438,6 +534,15 @@ function showLikes() {
       $('#query').value = f.q; exploreCat = f.cat; $('#sort').value = 'neuf'; location.hash = 'explorer';
     }}, followName(f)), fresh[i] ? el('small', {}, plural(fresh[i], 'nouveau', 'nouveaux')) : null,
     el('button', {class: 'close', 'aria-label': `Ne plus suivre ${followName(f)}`, onclick: () => { follows = follows.filter(x => x !== f); saveFollows(); refreshView(); }}, icon('nope'))))] : []));
+  const here = s => byId.has(s.id), TABS = {tous: ['Tous', () => true], baisse: ['En baisse', drop], coeur: ['Coups de cœur', s => s.action === 'super'], la: ['Encore en promo', here], fini: ['Épuisés', s => !here(s)]};
+  $('#likeTabs').replaceChildren(...(total ? Object.entries(TABS).map(([k, [name, test]]) => [k, name, items.filter(test).length]).filter(([k, , n]) => n || k === 'tous').map(([k, name, n]) => chip(`${name} ${n}`, () => { likeTab = k; showLikes(); }, k === likeTab)) : []));
+  if (!items.some(TABS[likeTab][1])) likeTab = 'tous';
+  const still = items.filter(here).map(s => byId.get(s.id));
+  if (still.length > 1) $('#tastes').append(` ${plural(still.length, 'pièce', 'pièces')} à ${money(Math.round(sum(still.map(p => p.price))))} au lieu de ${money(Math.round(sum(still.map(p => p.old_price))))}.`);
+  if (likeTab === 'fini') $('#likeTabs').append(el('button', {class: 'link', onclick: () => {
+    for (const s of items) { swipes.delete(s.id); store.deleteSwipe(s.id); } likeTab = 'tous'; refreshView(); toast('Likes épuisés retirés.');
+  }}, 'Tout retirer'));
+  items = items.filter(TABS[likeTab][1]);
   // Les baisses d'abord.
   items.sort((a, b) => drop(b) - drop(a));
   $('#likesGrid').replaceChildren(...items.map(s => {
@@ -448,22 +553,138 @@ function showLikes() {
   }));
 }
 
-/* Récap du soir */
-async function showRecap() {
+/* Drops : les cinq du jour, puis des rayons courts */
+const strip = items => el('div', {class: 'strip'}, ...items);
+async function showDrops() {
   const hour = new Date().getHours();
-  $('#recapTitle').textContent = hour < 6 || hour >= 17 ? 'Bonsoir.' : 'Bonjour.';
+  $('#recapTitle').textContent = hour < 6 || hour >= 17 ? 'Ce soir.' : 'Aujourd\'hui.';
   drawPush();
   if (!catalog.length) return;
   const recap = buildRecap({catalog, settings, swipes, alerts, marks, model, previous: await store.get('recap').catch(() => null)});
   store.set('recap', recap).catch(() => {});
   const deals = recap.ids.map(id => byId.get(id));
-  $('#recapTitle').textContent += deals.length ? ` ${plural(deals.length, 'affaire', 'affaires')}.` : '';
-  $('#recapLead').textContent = deals.length ? 'Choisies aujourd\'hui pour toi, à ta taille.' : 'Aucune vraie affaire à tes critères aujourd\'hui. Élargis tes filtres, ou reviens demain.';
-  const row = (title, ids, state) => ids.length > 0 && el('section', {}, el('h2', {}, title), el('div', {class: 'strip'}, ...ids.map(id => tile(byId.get(id), state(id)))));
+  $('#recapLead').textContent = deals.length ? `${deals.length > 1 ? `Tes ${deals.length} pièces` : 'Ta pièce'} du jour, à ta taille.` : 'Aucune vraie affaire à tes critères aujourd\'hui. Élargis tes filtres, ou reviens demain.';
+  const row = (title, ids, state) => ids.length > 0 && el('section', {}, el('h2', {}, title), strip(ids.map(id => tile(byId.get(id), state(id)))));
   $('#recapNews').replaceChildren(...[row('Alertes atteintes', recap.hits, id => `Sous ${money(alerts[id].target)}`),
     row('Tes likes en baisse', recap.drops, id => `Était à ${money(swipes.get(id).product.price)}`)].filter(Boolean));
   $('#recapGrid').replaceChildren(...deals.map(p => tile(p, advice(p).short)));
+  drawRails(new Set(recap.ids));
 }
+let look = 0;
+function drawRails(used) {
+  const pool = catalog.filter(p => matches(p) && !seen(p.id)).sort((a, b) => value(b) - value(a)), many = pool.length;
+  // Un article n'apparaît que dans un rayon, et une marque deux fois au plus par rayon.
+  const rail = (title, text, test, state, deck) => {
+    const out = [], n = {};
+    for (const p of pool) if (!used.has(p.id) && test(p) && (n[p.brand] = (n[p.brand] || 0) + 1) <= (deck === 'favs' ? 4 : 2)) { out.push(p); if (out.length === 12) break; }
+    if (out.length < 4) return null;
+    out.forEach(p => used.add(p.id));
+    return el('section', {class: 'rail'}, el('div', {class: 'railHead'}, el('div', {}, el('h2', {}, title), el('p', {}, text)),
+      deck && el('button', {class: 'link', onclick: () => { saveSettings({deck}); location.hash = 'decouvrir'; }}, 'Tout swiper')), strip(out.map(p => tile(p, state?.(p)))));
+  };
+  const fresh = pool.filter(p => p.since >= dayAgo(1)).length;
+  const below = p => { const u = usual(marks, p); return u && p.price < u * .85 ? `${Math.round(100 - 100 * p.price / u)} % sous son prix habituel` : null; };
+  $('#rails').replaceChildren(...[
+    settings.favs.length ? rail('Tes marques', settings.favs.slice(0, 3).join(', ') + (settings.favs.length > 3 ? '…' : ''), p => loves(p, settings), below, 'favs')
+      : el('section', {class: 'promo'}, el('h2', {}, 'Quelles marques tu portes ?'), el('p', {}, 'Choisis-les une fois. Elles passeront en premier partout.'), el('button', {class: 'btn', onclick: () => openWelcome(1)}, 'Choisir mes marques')),
+    rail('Marques fortes', 'Celles qu\'on ne voit presque jamais à ce prix.', p => tierOf(p) === 3, below, 'fortes'),
+    fresh > 3 && fresh < many * .6 && rail('Vient de tomber', 'Arrivé depuis hier.', p => p.since >= dayAgo(1), null, 'neuf'),
+    brandStrip(pool), fitBox(pool),
+    rail('Dernière taille', 'Il n\'en reste qu\'une, et c\'est la tienne.', p => !!lastSize(p), p => `Reste ${lastSize(p)}`),
+    rail('Technique', 'Coupe-vent, doudounes et nylon qui tiennent la pluie.', p => worldOf(p) === 'tech', below, 'tech'),
+    el('section', {class: 'promo dark'}, el('h2', {}, 'Ceci ou cela ?'), el('p', {}, 'Dix duels, trente secondes. Ton fil devient bien plus juste.'), el('a', {class: 'btn', href: '#duel'}, 'Lancer un duel')),
+    rail('Japon', 'Neighborhood, Undercover, Comme des Garçons et les autres.', p => worldOf(p) === 'japon', below, 'japon'),
+    rail('Petit prix, belle marque', 'Moins de 60 €.', p => p.price < 60 && isKnown(p.brand), null, 'mini'),
+    rail('−70 % et plus', 'Les plus grosses remises du moment.', p => p.discount >= 70, null, 'fou'),
+  ].filter(Boolean));
+}
+function brandStrip(pool) {
+  const n = new Map(); for (const p of pool) if (isStrong(p.brand)) (n.get(p.brand) || n.set(p.brand, []).get(p.brand)).push(p);
+  const top = [...n].filter(([, l]) => l.length > 2).sort((a, b) => settings.favs.includes(b[0]) - settings.favs.includes(a[0]) || b[1].length - a[1].length).slice(0, 14);
+  return top.length > 3 && el('section', {class: 'rail'}, el('div', {class: 'railHead'}, el('div', {}, el('h2', {}, 'En rayon chez les grands'), el('p', {}, 'À ta taille, maintenant.')), el('a', {class: 'link', href: '#marques'}, 'Toutes')),
+    strip(top.map(([b, l]) => el('a', {class: 'brandCard', href: hash(b)}, photo(l.find(p => ['Vestes', 'Sweats', 'Manteaux'].includes(p.category)) || l[0], 400), el('span', {}, el('strong', {}, b), `${plural(l.length, 'pièce', 'pièces')}, dès ${money(Math.min(...l.map(p => p.price)))}`)))));
+}
+// Tenue du jour : part d'une couche forte, complète avec ce qui va ensemble.
+function fitBox(pool) {
+  const starts = pool.filter(p => ['Vestes', 'Sweats', 'Mailles'].includes(p.category) && tierOf(p) >= 2).slice(0, 12);
+  if (starts.length < 2) return null;
+  const box = el('section', {class: 'rail fit'});
+  const show = () => {
+    const f = outfit(starts[look % starts.length], pool, value, Math.floor(look / starts.length));
+    box.replaceChildren(el('div', {class: 'railHead'}, el('div', {}, el('h2', {}, 'La tenue du jour'), el('p', {}, `${money(Math.round(f.total))} au complet, tu gardes ${money(Math.round(f.saved))}.`)),
+      el('button', {class: 'link', onclick: () => { look++; show(); }}, 'Une autre')), el('div', {class: 'trio'}, ...f.pieces.map(p => tile(p))));
+  };
+  show();
+  return box;
+}
+
+/* Marques : le mur */
+let wallWorld = '';
+function showBrands() {
+  const q = fold($('#brandQuery').value.trim()), open = {...settings, level: 'tout', auto: [], brands: DEFAULTS.brands}, n = new Map();
+  for (const p of catalog) if (p.brand && matches(p, open)) { const e = n.get(p.brand) || n.set(p.brand, {count: 0, min: Infinity, p}).get(p.brand); e.count++; e.min = Math.min(e.min, p.price); }
+  for (const b of settings.favs) if (!n.has(b)) n.set(b, {count: 0});
+  $('#brandWorlds').replaceChildren(chip('Toutes', () => { wallWorld = ''; showBrands(); }, !wallWorld), ...Object.entries(WORLDS).map(([k, name]) => chip(name, () => { wallWorld = k; showBrands(); }, k === wallWorld)));
+  const rows = [...n].filter(([b]) => (!q || fold(b).includes(q)) && (!wallWorld || worldOf({brand: b}) === wallWorld))
+    .map(([b, e]) => [b, e, settings.favs.includes(b), isStrong(b)]).sort((a, b) => b[2] - a[2] || b[3] - a[3] || b[1].count - a[1].count);
+  const group = (title, list) => list.length ? [el('h2', {}, title), el('div', {class: 'wall'}, ...list.map(([b, e, fav]) => {
+    const s = el('button', {class: 'star', 'aria-pressed': String(fav), 'aria-label': `Ajouter ${b} à mes marques`}, icon('super'));
+    s.onclick = () => s.setAttribute('aria-pressed', star(b));
+    return el('div', {class: 'brandRow'}, el('a', {href: hash(b)}, el('strong', {}, b), el('small', {}, e.count ? `${plural(e.count, 'pièce', 'pièces')}, dès ${money(e.min)}` : 'Rien à ta taille aujourd\'hui')), s);
+  }))] : [];
+  $('#brandWall').replaceChildren(...group('Mes marques', rows.filter(r => r[2])), ...group('Marques fortes', rows.filter(r => !r[2] && r[3])), ...group('Toutes les autres', rows.filter(r => !r[2] && !r[3]).slice(0, 300)));
+  if (!rows.length) $('#brandWall').append(el('p', {class: 'note'}, 'Aucune marque à ce nom en promo pour le moment.'));
+}
+
+/* Duel : deux pièces du même type, tu gardes la meilleure */
+let round = 0;
+function showDuel() {
+  const pool = catalog.filter(p => matches(p) && !swipes.has(p.id)).sort((a, b) => value(b) - value(a)).slice(0, 400);
+  if (round >= 10 || pool.length < 2) {
+    $('#duelLead').textContent = 'C\'est noté. Ton fil est déjà plus juste.'; learn(true);
+    $('#duelBox').replaceChildren(el('div', {class: 'duelEnd'}, el('a', {class: 'btn', href: '#decouvrir'}, 'Voir mon fil'), el('button', {class: 'btn alt', onclick: () => { round = 0; showDuel(); }}, 'Encore dix')));
+    round = 0; return;
+  }
+  const a = pool[Math.floor(Math.random() ** 2 * pool.length)], near = pool.filter(q => q.id !== a.id && q.category === a.category && q.brand !== a.brand);
+  const b = (near.length ? near : pool.filter(q => q.id !== a.id))[Math.floor(Math.random() * Math.min(60, near.length || pool.length - 1))];
+  const pick = (win, lose) => { remember(win, 'plus'); remember(lose, 'moins'); buzz(10); round++; if (round % 5 === 0) learn(); showDuel(); };
+  const side = (p, q) => el('button', {class: 'side1', onclick: () => pick(p, q)}, photo(p, 700), el('span', {}, el('strong', {}, p.brand || p.source), el('em', {}, `${money(p.price)}, −${p.discount} %`)));
+  $('#duelLead').textContent = `Touche celle que tu porterais. ${round + 1} sur 10.`;
+  $('#duelBox').replaceChildren(el('div', {class: 'versus'}, side(a, b), side(b, a)), el('button', {class: 'link', onclick: () => { remember(a, 'moins'); remember(b, 'moins'); round++; showDuel(); }}, 'Aucune des deux'));
+}
+
+/* Accueil : tailles, marques, gestes */
+function openWelcome(step = 0) {
+  const body = $('#welcomeBody'), next = n => { n > 2 ? done() : openWelcome(n); };
+  const done = () => { store.set('welcomed', 1); $('#welcome').close(); refreshView(); };
+  const foot = (n, label) => el('div', {class: 'sheetFoot'}, el('div', {class: 'steps', 'aria-label': `Étape ${n + 1} sur 3`}, ...[0, 1, 2].map(i => el('i', {class: i === n ? 'on' : ''}))), el('button', {class: 'btn', onclick: () => next(n + 1)}, label));
+  const sizes = el('div', {class: 'sizes'});
+  const page = [
+    () => [el('h2', {id: 'welcomeTitle'}, 'Ta taille ?'), el('p', {class: 'lead'}, 'Tu ne verras que des pièces qui te vont.'), sizes],
+    () => [el('h2', {id: 'welcomeTitle'}, 'Tes marques ?'), el('p', {class: 'lead'}, 'Touche celles que tu portes ou que tu veux.'), el('div', {class: 'brandPick'}, ...STARTERS.map(b => {
+      const x = el('button', {'aria-pressed': String(settings.favs.includes(b))}, b); x.onclick = () => x.setAttribute('aria-pressed', star(b)); return x; }))],
+    () => [el('h2', {id: 'welcomeTitle'}, 'Trois gestes.'), el('ul', {class: 'gestures'}, ...[['like', 'À droite, j\'aime', 'Gardé dans tes likes, et je surveille le prix.'], ['nope', 'À gauche, non', 'Trois refus et je te propose de masquer la marque.'], ['super', 'Vers le haut, coup de cœur', 'Ça compte double pour ton style.']]
+      .map(([k, a, b]) => el('li', {class: k}, el('span', {}, icon(k)), el('div', {}, el('strong', {}, a), el('p', {}, b)))))]][step];
+  body.replaceChildren(el('div', {class: 'welcomeText'}, ...page()), foot(step, step === 2 ? 'C\'est parti' : 'Continuer'));
+  if (step === 0) toggles(sizes, LETTER_SIZES.slice(1, 7), settings.sizes, s => saveSettings({sizes: s}));
+  if (!$('#welcome').open) $('#welcome').showModal();
+}
+
+/* Filtres */
+function openFilters() { $('#menu').close(); drawFilterSheet(); if (!$('#filters').open) $('#filters').showModal(); }
+function drawFilterSheet() {
+  const s = settings, set = change => { saveSettings(change); foot(); };
+  const foot = () => { const n = catalog.filter(p => matches(p)).length; $('#filtersDone').textContent = n ? `Voir ${plural(n, 'article', 'articles')}` : 'Aucun article'; $('#filtersDone').disabled = !n; };
+  $('#levels').replaceChildren(...Object.entries(LEVELS).map(([k, [name]]) => el('button', {'aria-pressed': String(k === s.level), onclick: () => { set({level: k}); drawFilterSheet(); }}, name)));
+  $('#levelHelp').textContent = {fortes: 'Uniquement les marques recherchées : Stone Island, BAPE, Moncler, Rick Owens…', soigne: 'Marques fortes et belles marques. Les basiques sont écartés.', tout: 'Tout, y compris les marques de sport et les basiques.'}[s.level];
+  toggles('#sizes', LETTER_SIZES.slice(1, 7), s.sizes, sizes => set({sizes}));
+  toggles('#cats', CATEGORIES, s.cats, cats => set({cats}));
+  const slide = (id, out, key) => { $(id).value = s[key]; $(out).textContent = `−${s[key]} %`; $(id).oninput = e => { $(out).textContent = `−${e.target.value} %`; }; $(id).onchange = e => set({[key]: +e.target.value}); };
+  slide('#mini', '#miniOut', 'min_discount'); slide('#strong', '#strongOut', 'strong_discount');
+  $('#maxi').value = s.max_price ?? ''; $('#maxi').onchange = e => set({max_price: +e.target.value > 0 ? +e.target.value : null});
+  foot();
+}
+
 // Notification : tout se passe sur cet appareil, le robot n'envoie qu'un signal vide.
 const REPO = 'https://github.com/Cdcman95/demarque';
 async function subscription() {
@@ -512,23 +733,39 @@ async function enablePush() {
 }
 
 /* Fiche */
+function starButton(brand) {
+  const b = el('button', {class: 'btn alt'}), draw = on => { b.textContent = on ? '★ Ta marque' : '☆ Suivre'; b.setAttribute('aria-pressed', on); };
+  draw(settings.favs.includes(brand)); b.onclick = () => draw(star(brand));
+  return b;
+}
 function openProduct(p) {
   p = {sizes: [], ...p};           // un ancien like ne garde pas ses tailles
   const {same, similar} = lookalikes(p, catalog.filter(q => swipes.get(q.id)?.action !== 'nope' && (q.brand === p.brand || matches(q))));
-  const strip = (title, list, state) => list.length > 0 && el('section', {}, el('h2', {style: 'font-size:21px;padding:20px 0 10px'}, title), el('div', {class: 'strip'}, ...list.map(q => tile(q, state(q)))));
-  const site = SITE.get(p.source), liked = swipes.get(p.id)?.action, wanted = p.sizes.filter(z => settings.sizes.includes(z));
+  const strip = (title, list, state) => list.length > 0 && el('section', {}, el('h2', {class: 'sub'}, title), el('div', {class: 'strip'}, ...list.map(q => tile(q, state(q)))));
+  const pool = catalog.filter(q => q.id === p.id || matches(q, {...settings, cats: []}) && swipes.get(q.id)?.action !== 'nope'), wear = el('section', {class: 'wear'});
+  let turn = 0;
+  const dress = () => {
+    const f = outfit(p, pool, value, turn), others = f.pieces.filter(q => q.id !== p.id);
+    if (!others.length) return;
+    wear.replaceChildren(el('h2', {class: 'sub'}, 'Porte-le avec', el('button', {class: 'link', onclick: () => { turn++; dress(); }}, 'Autre idée')), el('div', {class: 'trio duo'}, ...others.map(q => tile(q))),
+      el('p', {class: 'note'}, `La tenue complète : ${money(Math.round(f.total))} au lieu de ${money(Math.round(f.total + f.saved))}.`));
+  };
+  dress();
+  const words = encodeURIComponent(`${p.brand} ${p.title.split(/\s+/).slice(0, 4).join(' ')}`.trim());
+  const site = SITE.get(p.source), loved = !!swipes.get(p.id) && liked(swipes.get(p.id)), wanted = p.sizes.filter(z => settings.sizes.includes(z));
   const stock = el('span', {}, 'Vérification…'), text = el('p', {}, 'Chargement…');
   const row = (a, b) => el('li', {}, el('span', {}, a), b instanceof Node ? b : el('span', {}, b));
   const choose = action => {
     $('#product').close();
     if (queue[0]?.id === p.id && !$('#decouvrir').hidden) return swipe(action);
     remember(p, action); queue = queue.filter(q => q.id !== p.id); refreshView();
-    toast(action === 'nope' ? 'Noté, tu ne le reverras plus.' : 'Ajouté à tes likes.');
+    toast(action === 'nope' ? 'Noté, tu ne le reverras plus.' : 'Ajouté à tes likes. Je surveille son prix.');
   };
   $('#productBody').replaceChildren(
     el('button', {class: 'close', 'aria-label': 'Fermer', onclick: () => $('#product').close()}, icon('nope')), photo(p, 1000),
     el('div', {class: 'text'}, el('h2', {id: 'productTitle'}, p.brand ? el('a', {href: hash(p.brand)}, p.brand) : p.source), el('p', {class: 'lead', style: 'padding:6px 0 0'}, p.title), price(p),
-      p.brand && el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: hash(p.brand)}, `Tout voir de ${p.brand}`),
+      el('div', {class: 'where big1'}, ...sizePills(p), lastSize(p) && el('b', {class: 'bad'}, 'Dernière taille')),
+      p.brand && el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: hash(p.brand)}, `Tout voir de ${p.brand}`), starButton(p.brand),
         allowed(settings.brands, p.brand) && el('button', {class: 'btn alt', onclick: () => hideBrand(p.brand)}, 'Masquer la marque')),
       adviceBox(p, same),
       el('ul', {}, p.sizes.length > 0 && row('Tailles en promo', [...p.sizes].sort(bySize).join(', ')), row(wanted.length ? `En stock en ${[...wanted].sort(bySize).join(' ou ')}` : 'En stock', stock),
@@ -537,11 +774,12 @@ function openProduct(p) {
         row('Vendu par', p.source + (site?.from ? ` (${site.from})` : ''))),
       site?.from && el('p', {class: 'note'}, p.price <= 150 ? 'Hors Union européenne : compte un droit de douane de 3 € par type d\'article, plus de petits frais de traitement. Certaines boutiques les incluent déjà.'
         : 'Hors Union européenne : au-dessus de 150 €, des droits de douane s\'ajoutent. Vérifie au paiement si la boutique les inclut.'),
+      wear,
       strip('Le même, ailleurs', same, q => `Chez ${q.source}`), strip('Dans le même style', similar, () => null),
-      el('details', {}, el('summary', {}, 'Description de la boutique'), text),
-      ),
+      el('h2', {class: 'sub'}, 'Comparer en seconde main'), el('div', {class: 'brandActions'}, el('a', {class: 'btn alt', href: `https://www.vinted.fr/catalog?search_text=${words}`, target: '_blank', rel: 'noopener'}, 'Vinted'), el('a', {class: 'btn alt', href: `https://www.grailed.com/shop?query=${words}`, target: '_blank', rel: 'noopener'}, 'Grailed')),
+      el('details', {}, el('summary', {}, 'Description de la boutique'), text)),
     el('div', {class: 'buy'}, el('a', {class: 'btn', href: safe(p.url), target: '_blank', rel: 'noopener'}, `Voir chez ${p.source}`),
-      el('button', {class: 'btn alt', 'aria-pressed': liked && liked !== 'nope' ? 'true' : 'false', onclick: () => choose(liked && liked !== 'nope' ? 'nope' : 'like')}, liked && liked !== 'nope' ? 'Retirer' : 'J\'aime'),
+      el('button', {class: 'btn alt', 'aria-pressed': String(loved), onclick: () => choose(loved ? 'nope' : 'like')}, loved ? 'Retirer' : 'J\'aime'),
       navigator.share && el('button', {class: 'btn alt', onclick: () => navigator.share({title: `${p.brand} ${p.title}`.trim(), text: `${`${p.brand} ${p.title}`.trim()}, ${money(p.price)} au lieu de ${money(p.old_price)}`, url: safe(p.url)}).catch(() => {})}, 'Partager')));
   if (!$('#product').open) $('#product').showModal();
   $('#productBody').scrollTop = 0;
@@ -617,31 +855,72 @@ function pickerFoot() {
 
 /* Réglages */
 function toggles(box, values, current, save) {
-  $(box).replaceChildren(...values.map(v => {
+  if (typeof box === 'string') box = $(box);
+  box.replaceChildren(...values.map(v => {
     const b = el('button', {'aria-pressed': String(current.includes(v))}, v);
     b.onclick = () => {
       const on = b.getAttribute('aria-pressed') !== 'true';
       b.setAttribute('aria-pressed', on);
-      save(values.filter(x => [...$(box).children].find(c => c.textContent === x).getAttribute('aria-pressed') === 'true'));
+      save(values.filter(x => [...box.children].find(c => c.textContent === x).getAttribute('aria-pressed') === 'true'));
     };
     return b;
   }));
 }
-function showSettings() {
-  const s = settings;
-  toggles('#sizes', LETTER_SIZES.slice(1, 7), s.sizes, sizes => saveSettings({sizes}));
-  toggles('#cats', CATEGORIES, s.cats, cats => saveSettings({cats}));
-  $('#mini').value = s.min_discount; $('#miniOut').textContent = `−${s.min_discount} %`;
-  $('#maxi').value = s.max_price ?? ''; $('#euOnly').checked = s.eu_only;
+const TYPES = {street: 'Tête de street', tech: 'Explorateur urbain', japon: 'Puriste du Japon', luxe: 'Œil de créateur', skate: 'Esprit skate', work: 'Amoureux du solide', chic: 'Chic décontracté', sport: 'Toujours en mouvement'};
+// Ce que tes likes racontent.
+function profile() {
+  const likes = [...swipes.values()].filter(liked), top = (key, n) => { const c = {}; for (const s of likes) { const k = key(s.product); if (k) c[k] = (c[k] || 0) + (s.action === 'super' ? 2 : 1); } return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, n).map(x => x[0]); };
+  const days = new Set([...swipes.values()].map(s => localDate(new Date(s.at))));
+  let streak = 0; for (let i = days.has(localDate()) ? 0 : 1; days.has(dayAgo(i)); i++) streak++;
+  const world = top(worldOf, 1)[0];
+  return {likes, type: likes.length >= 5 ? TYPES[world] || 'Hors des cases' : 'Style en construction', brands: top(p => p.brand, 4), colors: top(p => p.look?.[0], 4), cats: top(p => p.category, 2), streak,
+    seen: swipes.size, saved: sum(likes.map(s => Math.max(0, s.product.old_price - s.product.price)))};
+}
+function showProfile() {
+  const s = settings, me = profile();
+  const stat = (n, label) => el('div', {}, el('b', {}, n), el('span', {}, label));
+  put($('#styleCard'), el('p', {class: 'kicker'}, 'Ton style'), el('h2', {}, me.type),
+    el('p', {}, me.brands.length ? me.brands.join(', ') : 'Like quelques pièces, ta carte se remplit toute seule.'),
+    me.colors.length > 0 && el('div', {class: 'dots', 'aria-label': `Tes couleurs : ${me.colors.join(', ')}`}, ...me.colors.map(c => el('i', {style: `background:${COLORS[c] || 'conic-gradient(red,gold,green,blue,red)'}`, title: c}))),
+    el('div', {class: 'stats'}, stat(count(me.seen), 'pièces vues'), stat(count(me.likes.length), me.likes.length > 1 ? 'likes' : 'like'), stat(count(me.streak), me.streak > 1 ? 'jours de suite' : 'jour de suite')),
+    me.likes.length >= 5 && el('button', {class: 'btn', onclick: () => shareStyle(me)}, 'Partager ma carte'));
+  $('#filtersLabel').textContent = `${s.sizes.join(', ') || 'Toutes'}, dès −${s.min_discount} %`; $('#favsLabel').textContent = s.favs.length ? count(s.favs.length) : 'À choisir';
+  $('#autoBox').hidden = !s.auto.length;
+  $('#autoList').replaceChildren(...s.auto.map(b => el('button', {onclick: () => keepBrand(b)}, b)));
+  $$('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeSet === s.theme));
+  $('#euOnly').checked = s.eu_only;
   $('#brandsLabel').textContent = ruleLabel(s.brands, 'choisie', 'choisies'); $('#shopsLabel').textContent = ruleLabel(s.shops, 'choisie', 'choisies');
-  const read = catalog.filter(p => p.vec).length;
-  $('#about').textContent = `${count(catalog.length)} articles dans ${SITES.length} boutiques, mis à jour ${when(updated)}. `
-    + (read ? `${Math.round(100 * read / catalog.length)} % des photos analysées. ` : '') + `${plural(swipes.size, 'swipe', 'swipes')} sur cet appareil.`;
+  const read = catalog.filter(p => p.vec).length, watched = SITES.filter(x => x[2].watch).length;
+  $('#about').textContent = `${count(catalog.length)} articles dans ${SITES.length - watched} boutiques, mis à jour ${when(updated)}. ${plural(watched, 'autre boutique surveillée', 'autres boutiques surveillées')} jusqu'à ses prochaines soldes. `
+    + (read ? `${Math.round(100 * read / catalog.length)} % des photos analysées.` : '');
+}
+// Carte à partager, dessinée sur l'appareil.
+async function shareStyle(me) {
+  const W = 1080, H = 1350, c = el('canvas', {width: W, height: H}), g = c.getContext('2d'), font = (px, w = 600) => { g.font = `${w} ${px}px "Segoe UI Variable Display", -apple-system, "SF Pro Display", "Segoe UI", Roboto, sans-serif`; };
+  g.fillStyle = '#0b57d0'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff';
+  font(40, 500); g.fillText('Démarque', 80, 130);
+  font(118); let y = 330; for (const w of me.type.split(' ').reduce((a, x) => (a.length && (a[a.length - 1] + ' ' + x).length < 15 ? a[a.length - 1] += ' ' + x : a.push(x), a), [])) { g.fillText(w, 76, y); y += 124; }
+  font(54, 500); y += 30; for (const b of me.brands) { g.fillText(b, 80, y); y += 76; }
+  me.colors.forEach((k, i) => { g.beginPath(); g.arc(120 + i * 104, 1085, 42, 0, 7); g.fillStyle = COLORS[k] || '#f29cb7'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); });
+  g.fillStyle = '#fff'; font(40, 500); g.fillText(`${count(me.seen)} pièces vues, ${count(me.likes.length)} gardées`, 80, 1240);
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/png')), file = new File([blob], 'mon-style.png', {type: 'image/png'});
+  if (navigator.canShare?.({files: [file]})) return navigator.share({files: [file]}).catch(() => {});
+  const a = el('a', {href: URL.createObjectURL(blob), download: 'mon-style.png'}); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Carte enregistrée.');
+}
+function applyTheme() {
+  document.documentElement.dataset.theme = settings.theme;
+  try { localStorage.setItem('theme', settings.theme); } catch {}
+  $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
 }
 
 /* Mise à jour depuis l'app */
-async function update() {
-  if (updating) { updating.abort(); return; }
+// silent : en arrière-plan à l'ouverture, sans gêner le swipe.
+async function update(silent = false) {
+  silent = silent === true;
+  if (updating) { if (!silent) updating.abort(); return; }
+  quiet = silent;
+  const say = (...a) => { if (!quiet) toast(...a); };
   updating = new AbortController();
   $('#menu').close();
   document.body.classList.add('updating');
@@ -649,11 +928,11 @@ async function update() {
   const before = new Map(catalog.map(p => [p.id, p.price]));
   const sites = SITES.filter(([name]) => allowed(settings.shops, name) && (!settings.eu_only || !SITE.get(name).from));
   try {
-    toast(`Je demande leurs promos à ${plural(sites.length, 'boutique', 'boutiques')}…`, 6e4);
+    say(`Je demande leurs promos à ${plural(sites.length, 'boutique', 'boutiques')}…`, 6e4);
     await loadCatalog().catch(() => {});       // d'abord la dernière collecte du robot
-    const found = await collectAll(sites, {parallel: 30, pages: 1, pause: 250, queries: LIVE_QUERIES, signal: updating.signal, onProgress: (r, n) => {
+    const found = await collectAll(sites, {parallel: 30, pages: 1, pause: 250, queries: LIVE_QUERIES, brands: [...new Set([...settings.favs, ...BRAND_QUERIES])].slice(0, 6), signal: updating.signal, onProgress: (r, n) => {
       $('#progress').style.transform = `scaleX(${n / sites.length})`;
-      toast(`${n} boutiques sur ${sites.length}`, 6e4);
+      say(`${n} boutiques sur ${sites.length}`, 6e4);
     }});
     const stopped = updating.signal.aborted, failed = found.filter(r => r.error).length;
     if (!stopped && failed === sites.length) throw Error('aucune boutique joignable');
@@ -667,15 +946,16 @@ async function update() {
     const live = {at: new Date().toISOString(), items: [...new Map([...kept, ...items].map(p => [p.id, p])).values()]};
     await store.set('live', live).catch(() => {});
     applyLive(live);
-    const good = catalog.filter(p => matches(p) && !swipes.has(p.id));
+    const good = catalog.filter(p => matches(p) && !seen(p.id));
     const fresh = good.filter(p => !before.has(p.id)).length, cheaper = good.filter(p => before.has(p.id) && dropped(p.price, before.get(p.id))).length;
     const hits = newlyReached();
-    queue = []; refreshView();
+    if (!quiet) { queue = []; refreshView(); } else if ($('#decouvrir').hidden) refreshView(); else badge();
+    if (quiet && !fresh && !cheaper && !hits) return;
     toast((stopped ? 'Arrêté. ' : 'À jour. ') + (fresh || cheaper
       ? [fresh && plural(fresh, 'nouvel article', 'nouveaux articles'), cheaper && plural(cheaper, 'baisse de prix', 'baisses de prix')].filter(Boolean).join(' et ') + ' pour toi.'
       : 'Rien de nouveau pour l\'instant.') + (failed && !stopped ? ` ${plural(failed, 'boutique n\'a pas répondu', 'boutiques n\'ont pas répondu')}.` : '') + (hits ? ` ${alertText(hits)}.` : ''), 5000);
   } catch {
-    toast('Mise à jour impossible. Vérifie ta connexion et réessaie.', 5000);
+    say('Mise à jour impossible. Vérifie ta connexion et réessaie.', 5000);
   } finally {
     updating = null;
     document.body.classList.remove('updating');
@@ -685,29 +965,40 @@ async function update() {
 }
 
 /* Navigation */
-const VIEWS = {decouvrir: () => { drawFilters(); draw(); }, 'top-du-jour': showTop, explorer: explore, likes: showLikes, reglages: showSettings, marque: showBrand, recap: showRecap};
-const current = () => { const name = location.hash.slice(1).split('/')[0]; return VIEWS[name] ? name : 'decouvrir'; };
+const VIEWS = {decouvrir: () => { drawDecks(); draw(); }, drops: showDrops, explorer: explore, marques: showBrands, likes: showLikes, profil: showProfile, marque: showBrand, duel: showDuel};
+const OLD = {recap: 'drops', 'top-du-jour': 'drops', reglages: 'profil'};   // anciennes adresses
+const current = () => { let name = location.hash.slice(1).split('/')[0]; name = OLD[name] || name; return VIEWS[name] ? name : 'decouvrir'; };
 function brandOf() { try { return decodeURIComponent(location.hash.split('/').slice(1).join('/')); } catch { return ''; } }
 function refreshView() { badge(); if (catalog.length || current() !== 'decouvrir') VIEWS[current()](); }
 function route() {
   const name = current();
-  brandCat = ''; brandAll = false;
+  brandCat = ''; brandAll = false; round = 0;
+  document.body.dataset.view = name;
   $$('dialog[open]').forEach(d => d.close());
   for (const v in VIEWS) $('#' + v).hidden = v !== name;
-  $$('header a, #menu nav a').forEach(a => a.hash === '#' + name && a.id !== 'logo' ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  $$('header a, #menu nav a, #tabs a').forEach(a => a.hash === '#' + name && a.id !== 'logo' ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   scrollTo(0, 0);
   refreshView();
 }
 function badge() {
   if (!catalog.length) return;
   const {drops, hits, fresh} = news(), n = new Set([...drops.map(s => s.id), ...hits]).size + fresh.reduce((a, b) => a + b, 0);
-  $('#likesCount').textContent = n > 99 ? '99+' : n; $('#likesCount').hidden = !n;
+  $$('.count').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.hidden = !n; });
 }
+const history1 = () => window.history.length > 1 ? window.history.back() : location.hash = 'drops';
 function bind() {
   addEventListener('hashchange', route);
-  navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'recap') location.hash = 'recap'; });
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'recap') location.hash = 'drops'; });
   $('#menuBtn').onclick = () => { $('#freshness').textContent = `Articles mis à jour ${when(updated)}.`; $('#menu').showModal(); };
-  $('#refreshBtn').onclick = $('#menuRefresh').onclick = update;
+  $('#refreshBtn').onclick = $('#menuRefresh').onclick = () => update();
+  $('#filterBtn').onclick = $('#openFilters').onclick = openFilters;
+  $('#filtersDone').onclick = () => $('#filters').close();
+  $('#filters').addEventListener('close', () => refreshView());
+  $('#filtersReset').onclick = () => { const {sizes, ...rest} = DEFAULTS; saveSettings({level: rest.level, cats: [], min_discount: rest.min_discount, strong_discount: rest.strong_discount, max_price: null}); drawFilterSheet(); };
+  $$('.back').forEach(b => b.onclick = () => history1());
+  $('#brandQuery').oninput = showBrands;
+  $$('[data-theme-set]').forEach(b => b.onclick = () => { saveSettings({theme: b.dataset.themeSet}); applyTheme(); showProfile(); });
+  $('#welcome').addEventListener('close', () => store.set('welcomed', 1));
   $$('[data-open]').forEach(b => b.onclick = () => openPicker(b.dataset.open));
   $$('dialog').forEach(d => {
     d.addEventListener('click', e => { if (e.target === d || e.target.closest('.close') || e.target.closest('#menu nav a')) d.close(); });
@@ -727,9 +1018,6 @@ function bind() {
   $('#searchBtn').onclick = () => setTimeout(() => $('#query').focus());
   const bottom = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) more(); }, {rootMargin: '600px'});
   $$('.more').forEach(m => bottom.observe(m));
-  $('#mini').oninput = e => { $('#miniOut').textContent = `−${e.target.value} %`; };
-  $('#mini').onchange = e => saveSettings({min_discount: +e.target.value});
-  $('#maxi').onchange = e => saveSettings({max_price: +e.target.value > 0 ? +e.target.value : null});
   $('#euOnly').onchange = e => saveSettings({eu_only: e.target.checked});
   addEventListener('keydown', e => {
     if ($('#decouvrir').hidden || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -746,13 +1034,13 @@ function bind() {
   $('#import').onchange = async e => {
     try {
       const data = JSON.parse(await e.target.files[0].text()), list = Object.entries(data.swipes);
-      const valid = Array.isArray(data.settings.sizes) && list.every(([, s]) => ['like', 'nope', 'super'].includes(s.action) && typeof s.product.title === 'string');
+      const valid = Array.isArray(data.settings.sizes) && list.every(([, s]) => ['like', 'nope', 'super', 'plus', 'moins'].includes(s.action) && typeof s.product.title === 'string');
       if (!valid) throw Error();
       for (const [id, s] of list) { const full = {...s, id}; swipes.set(id, full); await store.putSwipe(full); }
       saveSettings({...DEFAULTS, ...data.settings});
       if (Array.isArray(data.follows)) { follows = data.follows; saveFollows(); }
       if (data.alerts) { alerts = Object.fromEntries(Object.entries(data.alerts).filter(([, a]) => a.target > 0 && typeof a.product?.title === 'string')); saveAlerts(); }
-      learn(); refreshView();
+      learn(); applyTheme(); refreshView();
       toast(`${plural(list.length, 'swipe restauré', 'swipes restaurés')}.`);
     } catch { toast('Ce fichier n\'est pas une sauvegarde Démarque.'); }
     e.target.value = '';
@@ -774,6 +1062,7 @@ try {
   follows = await store.get('follows') || [];
   alerts = await store.get('alerts') || {};
   swipes = new Map((await store.swipes()).map(s => [s.id, s]));
+  applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   navigator.storage?.persist?.();
 } catch { toast('Navigation privée : tes choix ne seront pas gardés.'); }
 route();
@@ -788,7 +1077,10 @@ try {
   $('#deck').replaceChildren();
   refreshView();
   const hits = newlyReached();
-  if (hits) toast(`${alertText(hits)}. À voir dans Mes likes.`, 6000);
+  if (hits) toast(`${alertText(hits)}. À voir dans Drops.`, 6000);
+  if (!await store.get('welcomed').catch(() => 1)) openWelcome(swipes.size ? 1 : 0);
+  // Prix de plus de dix heures : on les rafraîchit tout seul, en arrière-plan.
+  if (Date.now() - Date.parse(updated) > 10 * 36e5 && navigator.onLine && !navigator.connection?.saveData) update(true);
 } catch (e) {
   console.error(e);
   $('#deck').replaceChildren(el('div', {class: 'empty'}, el('h2', {}, 'Articles injoignables.'), el('p', {}, 'Vérifie ta connexion, puis réessaie.'),

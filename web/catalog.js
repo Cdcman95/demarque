@@ -1,6 +1,8 @@
 // Collecte et normalisation, partagées par l'app (mise à jour en direct) et le robot quotidien.
 // Interroge l'interface catalogue officielle des boutiques Shopify (UCP).
 
+import {BRAND_QUERIES, tierOf} from './brands.js';
+
 export const KEEP_FROM = 40;   // % de réduction minimum pour garder un article
 // Profil d'exemple de la doc Shopify. À remplacer par le nôtre avant une ouverture au public.
 const PROFILE = 'https://shopify.dev/ucp/agent-profiles/2026-04-08/valid-with-capabilities.json';
@@ -36,7 +38,7 @@ const TAXONOMY = [['aa-1-10', 'Vestes'], ['aa-1-12', 'Pantalons'], ['aa-1-13-12'
   ['aa-1-13-5', 'Chemises'], ['aa-1-13-8', 'T-shirts'], ['aa-1-14', 'Shorts']];
 const GENERIC = /^(soldes?|sale|homme|men|new|nouveau.*|outlet|vetements?|clothing|unisex|default|.*ultralight)$/;
 
-const BRANDS = `1989 Studio|66 North|A Bathing Ape|A-Cold-Wall|A.P.C.|about:blank|Acne Studios|adidas|Aimé Leon Dore|Alexander McQueen|Alpha Industries|Altea|Ami Paris|Amiri|and wander|Arc'teryx|Aries|Armani|Emporio Armani|Giorgio Armani|Arte Antwerp|Asics|Aspesi|Auralee|Autry|Awake NY|Balenciaga|Balmain|Baracuta|Barbour|Beams Plus|Belstaff|Billionaire Boys Club|Boglioli|Bottega Veneta|Brain Dead|Brioni|Brunello Cucinelli|Burberry|C.P. Company|C2H4|Calvin Klein|Canada Goose|Carhartt WIP|Carter Young|Casablanca|Champion|Cole Buxton|Columbia|Comme des Garçons|Converse|Corneliani|Daily Paper|Dickies|Diesel|Dime|Dior|Dolce & Gabbana|Dondup|Dries Van Noten|Drôle de Monsieur|Drumohr|Dsquared2|Eastpak|Edwin|Ellesse|Engineered Garments|Entire Studios|Etro|Fear of God|Fear of God Essentials|Fendi|Ferragamo|Filson|Folk|Fred Perry|FrizmWORKS|GCDS|Givenchy|Goodhood Worldwide|Gramicci|Gucci|Helmut Lang|Herno|Heron Preston|Hugo Boss|Human Made|ICECREAM|Isabel Marant|Jacob Cohen|Jacquemus|Jil Sander|Jordan|JW Anderson|K-Way|Kappa|KAVU|Kenzo|Klättermusen|Ksubi|Lacoste|Lanvin|Lardini|Lemaire|Les Deux|Levi's|Loewe|Loro Piana|Low Brand|MM6 Maison Margiela|Maison Margiela|Maison Kitsuné|Malo|Manastash|Marcelo Burlon|Marni|Martine Rose|Massimo Osti|Mastercraft Union|MASTERMIND WORLD|Mellow Clo|Merely Made|Mitchell & Ness|MKI|Moncler|Moorer|Moose Knuckles|Moschino|MSGM|Nanamica|Napapijri|Needles|Neighborhood|Neil Barrett|New Balance|Nigel Cabourn|Nike|NN07|Noah|No Problemo|Norse Projects|Nudie Jeans|OAMC|Obey|Observe|Off-White|Oliver Spencer|Orslow|Our Legacy|Palm Angels|Palace|Palmes|Parajumpers|Parra|Patagonia|Patta|Paul Smith|Paul & Shark|Pawa Speed Sports|Pleasures|Polar Skate Co.|Polo Ralph Lauren|Pop Trading Company|Portuguese Flannel|POSTAL|Prada|Puma|PT Torino|Purple Brand|Purple Mountain Observatory|Rains|Randy's Garments|Reebok|Represent|Rhude|Rick Owens|Roa|Salomon|Saint Laurent|Samsøe Samsøe|Sacai|Second Layer|Séfr|Sergio Tacchini|Service Works|Snow Peak|Soulland|Stan Ray|Stone Island|Story mfg.|Stüssy|Sunspel|Tagliatore|Ten C|The North Face|thisisneverthat|Timberland|Tom Ford|Tommy Hilfiger|Tommy Jeans|Umbro|Undercover|Universal Works|Valentino|Vans|Versace|Vilebrequin|Wasted Paris|Wax London|White Mountaineering|Wood Wood|Won Hundred|Woolrich|WTAPS|Wrangler|Y-3|Zegna|Zanone|Fay|Fedeli|Peuterey|Colmar|Tatras|Canali|Incotex|Slowear|Kiton|Lee|Penfield|Helly Hansen|Napapijri|Han Kjøbenhavn|Sporty & Rich|Hoka|On|Under Armour|Ellesse|Lyle & Scott|Pretty Green|Weekend Offender|Farah|Gant|Hartford|Closed|Denham|Replay|G-Star|Scotch & Soda|Deus Ex Machina|Dockers|Market|Chinatown Market|The Hundreds|HUF|RIPNDIP|Thrasher|Santa Cruz|Volcom|Element|Butter Goods|Passport|Awake|Honor The Gift|Nahmias|Gallery Dept.|Advisory Board Crystals|Online Ceramics|Bode|Kapital|Visvim|Wacko Maria|Sasquatchfabrix|Junya Watanabe|Yohji Yamamoto|Issey Miyake|Homme Plissé Issey Miyake|Kolor|Botter|Y/Project|Vivienne Westwood|Ann Demeulemeester|Raf Simons|Courrèges|Balmain|Philipp Plein|John Richmond|Iceberg|Family First|Barrow|Sundek|MC2 Saint Barth|Peregrine|Private White V.C.|Albam|Kestin|YMC|Studio Nicholson|Officine Générale|Brixton|Parlez|Libertine-Libertine|OLAF|Houdini|Flâneur|Stockholm Surfboard Club|Wales Bonner|Margaret Howell|Fraser Croll|Hodakova|Judy Turner|Helas|Quasi|Bronze 56K|Sunnei|Bedwin|Thames MMXX|Liberaiders|Uniform Experiment|F.C. Real Bristol|Museum of Peace & Quiet|Nocta|Thom Browne|South2 West8|ERL|Rassvet|44 Label Group|Kiko Kostadinov|McQ|Golden Goose|Briglia 1949|Cash Only|Bye Jeremy|Yardsale|Fucking Awesome|Magliano|Willy Chavarria|Sunflower|XLarge|Metalwood|Department 5`.split('|');
+const BRANDS = `1989 Studio|66 North|A Bathing Ape|A-Cold-Wall|A.P.C.|about:blank|Acne Studios|adidas|Aimé Leon Dore|Alexander McQueen|Alpha Industries|Altea|Ami Paris|Amiri|and wander|Arc'teryx|Aries|Armani|Emporio Armani|Giorgio Armani|Arte Antwerp|Asics|Aspesi|Auralee|Autry|Awake NY|Balenciaga|Balmain|Baracuta|Barbour|Beams Plus|Belstaff|Billionaire Boys Club|Boglioli|Bottega Veneta|Brain Dead|Brioni|Brunello Cucinelli|Burberry|C.P. Company|C2H4|Calvin Klein|Canada Goose|Carhartt WIP|Carter Young|Casablanca|Champion|Cole Buxton|Columbia|Comme des Garçons|Converse|Corneliani|Daily Paper|Dickies|Diesel|Dime|Dior|Dolce & Gabbana|Dondup|Dries Van Noten|Drôle de Monsieur|Drumohr|Dsquared2|Eastpak|Edwin|Ellesse|Engineered Garments|Entire Studios|Etro|Fear of God|Fear of God Essentials|Fendi|Ferragamo|Filson|Folk|Fred Perry|FrizmWORKS|GCDS|Givenchy|Goodhood Worldwide|Gramicci|Gucci|Helmut Lang|Herno|Heron Preston|Hugo Boss|Human Made|ICECREAM|Isabel Marant|Jacob Cohen|Jacquemus|Jil Sander|Jordan|JW Anderson|K-Way|Kappa|KAVU|Kenzo|Klättermusen|Ksubi|Lacoste|Lanvin|Lardini|Lemaire|Les Deux|Levi's|Loewe|Loro Piana|Low Brand|MM6 Maison Margiela|Maison Margiela|Maison Kitsuné|Malo|Manastash|Marcelo Burlon|Marni|Martine Rose|Massimo Osti|Mastercraft Union|MASTERMIND WORLD|Mellow Clo|Merely Made|Mitchell & Ness|MKI|Moncler|Moorer|Moose Knuckles|Moschino|MSGM|Nanamica|Napapijri|Needles|Neighborhood|Neil Barrett|New Balance|Nigel Cabourn|Nike|NN07|Noah|No Problemo|Norse Projects|Nudie Jeans|OAMC|Obey|Observe|Off-White|Oliver Spencer|Orslow|Our Legacy|Palm Angels|Palace|Palmes|Parajumpers|Parra|Patagonia|Patta|Paul Smith|Paul & Shark|Pawa Speed Sports|Pleasures|Polar Skate Co.|Polo Ralph Lauren|Pop Trading Company|Portuguese Flannel|POSTAL|Prada|Puma|PT Torino|Purple Brand|Purple Mountain Observatory|Rains|Randy's Garments|Reebok|Represent|Rhude|Rick Owens|ROA|Salomon|Saint Laurent|Samsøe Samsøe|Sacai|Second Layer|Séfr|Sergio Tacchini|Service Works|Snow Peak|Soulland|Stan Ray|Stone Island|Story mfg.|Stüssy|Sunspel|Tagliatore|Ten C|The North Face|thisisneverthat|Timberland|Tom Ford|Tommy Hilfiger|Tommy Jeans|Umbro|Undercover|Universal Works|Valentino|Vans|Versace|Vilebrequin|Wasted Paris|Wax London|White Mountaineering|Wood Wood|Won Hundred|Woolrich|WTAPS|Wrangler|Y-3|Zegna|Zanone|Fay|Fedeli|Peuterey|Colmar|Tatras|Canali|Incotex|Slowear|Kiton|Lee|Penfield|Helly Hansen|Napapijri|Han Kjøbenhavn|Sporty & Rich|Hoka|On|Under Armour|Ellesse|Lyle & Scott|Pretty Green|Weekend Offender|Farah|Gant|Hartford|Closed|Denham|Replay|G-Star|Scotch & Soda|Deus Ex Machina|Dockers|Market|Chinatown Market|The Hundreds|HUF|RIPNDIP|Thrasher|Santa Cruz|Volcom|Element|Butter Goods|Passport|Awake|Honor The Gift|Nahmias|Gallery Dept.|Advisory Board Crystals|Online Ceramics|Bode|Kapital|Visvim|Wacko Maria|Sasquatchfabrix|Junya Watanabe|Yohji Yamamoto|Issey Miyake|Homme Plissé Issey Miyake|Kolor|Botter|Y/Project|Vivienne Westwood|Ann Demeulemeester|Raf Simons|Courrèges|Balmain|Philipp Plein|John Richmond|Iceberg|Family First|Barrow|Sundek|MC2 Saint Barth|Peregrine|Private White V.C.|Albam|Kestin|YMC|Studio Nicholson|Officine Générale|Brixton|Parlez|Libertine-Libertine|OLAF|Houdini|Flâneur|Stockholm Surfboard Club|Wales Bonner|Margaret Howell|Fraser Croll|Hodakova|Judy Turner|Helas|Quasi|Bronze 56K|Sunnei|Bedwin|Thames MMXX|Liberaiders|Uniform Experiment|F.C. Real Bristol|Museum of Peace & Quiet|Nocta|Thom Browne|South2 West8|ERL|Rassvet|44 Label Group|Kiko Kostadinov|McQ|Golden Goose|Briglia 1949|Cash Only|Bye Jeremy|Yardsale|Fucking Awesome|Magliano|Willy Chavarria|Sunflower|XLarge|Metalwood|Department 5|Trapstar|Sp5der|MISBHV|032C|Hellstar|Denim Tears|Madhappy|Eric Emanuel|Corteiz|Supreme|Kith|Who Decides War|3.Paradis|Kidsuper|Maharishi|Nude Project|Cold Culture|Scuffers|mnml|Avnier|Post Archive Faction|Hiking Patrol|San San Gear|GR10K|Objects IV Life|Griffin|Andersson Bell|Wooyoungmi|Ambush|Cav Empt|66 North|Goldwin|Mackage|Pyrenex|Nobis|Walk In Paris|Edmmond Studios|Evisu|Schott|Avirex|Alexander Wang|Doublet|CLOT|Sophnet`.split('|');
 const ALIASES = {'nike jordan': 'Jordan', 'air jordan': 'Jordan', 'jordan brand': 'Jordan', carhartt: 'Carhartt WIP', 'adidas originals': 'adidas',
   'ralph lauren': 'Polo Ralph Lauren', dsquared: 'Dsquared2', apc: 'A.P.C.', 'cp company': 'C.P. Company', margiela: 'Maison Margiela',
   boss: 'Hugo Boss', hugo: 'Hugo Boss', bape: 'A Bathing Ape', bbc: 'Billionaire Boys Club', essentials: 'Fear of God Essentials',
@@ -49,7 +51,10 @@ const ALIASES = {'nike jordan': 'Jordan', 'air jordan': 'Jordan', 'jordan brand'
   'comme des garcons homme plus': 'Comme des Garçons', 'comme des garcons shirt': 'Comme des Garçons', 'comme des garcons play': 'Comme des Garçons',
   'comme des garcons black': 'Comme des Garçons', 'comme des garcons homme': 'Comme des Garçons', 'rick owens drkshdw': 'Rick Owens', drkshdw: 'Rick Owens',
   'yardsale skateboards': 'Yardsale', 'a cold wall': 'A-Cold-Wall', 'the museum of peace and quiet': 'Museum of Peace & Quiet',
-  'museum of peace and quiet': 'Museum of Peace & Quiet', 'musee de la paix': 'Museum of Peace & Quiet', bronze: 'Bronze 56K'};
+  'museum of peace and quiet': 'Museum of Peace & Quiet', 'musee de la paix': 'Museum of Peace & Quiet', bronze: 'Bronze 56K', 'a bathing ape bape': 'A Bathing Ape', 'aape by a bathing ape': 'AAPE', aape: 'AAPE', stussy: 'Stüssy',
+  'cp company': 'C.P. Company', 'stone island shadow project': 'Stone Island', 'stone island ghost': 'Stone Island', 'moncler grenoble': 'Moncler', 'moncler genius': 'Moncler', 'arc teryx': 'Arc\'teryx', arcteryx: 'Arc\'teryx',
+  'off white c o virgil abloh': 'Off-White', 'carhartt work in progress': 'Carhartt WIP', 'roa hiking': 'ROA', 'fog essentials': 'Fear of God Essentials', 'fear of god essential': 'Fear of God Essentials',
+  'the salvages': 'The Salvages', 'y 3 yohji yamamoto': 'Y-3', 'mm6': 'MM6 Maison Margiela', 'maison martin margiela': 'Maison Margiela', 'human made inc': 'Human Made', 'neighborhood co': 'Neighborhood', nbhd: 'Neighborhood'};
 
 export const plain = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ø/g, 'o').replace(/[^a-z0-9]+/g, ' ').trim();
 const KNOWN = new Map([...BRANDS.map(b => [plain(b), b]), ...Object.entries(ALIASES)]);
@@ -120,7 +125,7 @@ export function findCategory(title, taxonomy, tags, collections) {
   return Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
 }
 
-const canon = name => {
+export const canon = name => {
   name = name.replace(/[[\]]/g, '').replace(/\s+/g, ' ').trim();
   // Marques inconnues criées : « ROBERTO COLLINA » → « Roberto Collina ».
   return KNOWN.get(plain(name)) || (name.length > 5 && name === name.toUpperCase() || name === name.toLowerCase()
@@ -194,6 +199,9 @@ export function parse(source, p, {menOnly = false, brand = '', firstWord = false
   const discount = Math.round(100 * (1 - price / old));
   if (discount < KEEP_FROM) return null;
 
+  // « Craig Green - Men's Quilt Jacket » : Dover Street Market.
+  const named = !brand && title.match(/^(.{2,40}?) [-–] Men['’]?s (.+)$/i);
+  if (named) { brand = canon(named[1]); title = named[2]; }
   brand = brand || findBrand(title, tags, collections, {firstWord, source, handle: p.handle || p.url.split(/[?#]/)[0].split('/').pop()});
   if (brand && title.toLowerCase().startsWith(brand.toLowerCase() + ' ')) title = title.slice(brand.length).replace(/^[\s|–—:,-]+/, '') || title;
   return {
@@ -220,7 +228,7 @@ export function finish(items) {
     const hit = (labels || []).map(plain).find(l => frequent.has(l))
       || [...frequent].find(k => plain(p.title).startsWith(k + ' ') || plain(labels[0]).startsWith(k + ' '));
     return hit ? {...p, brand: best.get(hit)} : p;
-  });
+  }).filter(p => tierOf(p) > 0);   // basiques et marques maison : jamais dans l'app
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -255,14 +263,18 @@ export async function details(host, p, selected) {
 }
 
 // Une file par site, requêtes espacées. S'arrête au premier refus : on n'insiste pas.
-export async function collectSite([source, host, options], {pages = 3, queries = QUERIES, pause = 1200, signal} = {}) {
+export async function collectSite([source, host, options], {pages = 3, queries = QUERIES, brands = BRAND_QUERIES, pause = 1200, signal} = {}) {
   const found = new Map();
   let read = 0;
   try {
-    for (const q of queries) {
+    // En veille : une question d'abord, le reste seulement si une promo apparaît.
+    // Multimarques : les marques fortes sont demandées par leur nom, sinon elles se noient dans la masse.
+    const asks = [...(options.watch ? [['mens sale outlet', 1]] : []), ...queries.map(q => [`mens sale ${q}`, pages]), ...(options.brand ? [] : brands.map(b => [`${b} men sale`, 1]))];
+    for (const [n, [text, depth]] of asks.entries()) {
+      if (options.watch && n === 1 && !found.size) break;
       let cursor;
-      for (let i = 0; i < pages; i++) {
-        const data = await search(host, `mens sale ${q}`, cursor, signal);
+      for (let i = 0; i < depth; i++) {
+        const data = await search(host, text, cursor, signal);
         read += data.products.length;
         for (const raw of data.products) {
           const p = parse(source, raw, options);

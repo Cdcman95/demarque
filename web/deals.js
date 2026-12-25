@@ -60,8 +60,8 @@ export function suggestTarget(p) {
 }
 
 // Sélection courte : les meilleures affaires, deux par marque et quatre par catégorie au plus.
-export function topDeals(products, marks, taste = () => .5, limit = 20) {
-  const scored = products.filter(p => !inflated(p)).map(p => [dealScore(marks, p) * .6 + taste(p) * .4, p]).sort((a, b) => b[0] - a[0]);
+export function topDeals(products, marks, taste = () => .5, limit = 20, value = null) {
+  const scored = products.filter(p => !inflated(p)).map(p => [value ? value(p) : dealScore(marks, p) * .6 + taste(p) * .4, p]).sort((a, b) => b[0] - a[0]);
   const out = [], seen = {};
   for (const [, p] of scored) {
     const b = 'b' + (p.brand || p.source), c = 'c' + p.category;

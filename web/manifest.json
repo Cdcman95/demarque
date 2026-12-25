@@ -1,14 +1,37 @@
 {
   "name": "Démarque",
   "short_name": "Démarque",
-  "description": "Les grosses promos mode homme, triées selon tes goûts",
+  "description": "Streetwear et créateurs en grosse promo, triés selon tes goûts.",
   "lang": "fr",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f5f5f7",
   "theme_color": "#f5f5f7",
   "icons": [
-    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
-    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"}
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Drops du jour",
+      "url": "./#drops"
+    },
+    {
+      "name": "Mes likes",
+      "url": "./#likes"
+    },
+    {
+      "name": "Marques",
+      "url": "./#marques"
+    }
   ]
 }

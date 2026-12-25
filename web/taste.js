@@ -5,7 +5,8 @@
 export const MIN_SWIPES = 10;     // en dessous, pas assez de signal pour classer
 const EXPLORATION = 0.15;         // part de découvertes dans le fil
 const IMAGE_WEIGHT = 2.5;         // poids de l'image face aux autres indices
-const LABELS = {nope: [0, 1], like: [1, 1], super: [1, 2]}; // cible, poids
+const LABELS = {nope: [0, 1], like: [1, 1], super: [1, 2],
+  plus: [1, .6], moins: [0, .4]};   // duels : un choix entre deux pièces compte moins qu'un vrai like // cible, poids
 const STOPWORDS = new Set(['the', 'and', 'in', 'with', 'a', 'of', 'for', 'by', 'x', 'men', 'mens', 's',
   'en', 'de', 'à', 'et', 'la', 'le', 'du', 'di', 'con', 'e', 'avec', 'pour', 'uomo', 'homme']);
 
@@ -70,18 +71,19 @@ export function train(swipes, {epochs = Math.max(8, Math.min(30, Math.round(1200
 }
 
 // Trie par goût prédit, glisse des découvertes, et évite les séries d'une même marque.
-export function rank(products, w, limit = 40, rng = Math.random) {
-  const pool = w
-    ? products.map(p => ({...p, match: Math.round(100 * score(w, p)), discovery: false})).sort((a, b) => b.match - a.match)
-    : shuffle(products.map(p => ({...p, match: null, discovery: false})), rng);
+// bonus(p), de 0 à 1 : ce que la pièce vaut en dehors de tes goûts (marque, affaire).
+export function rank(products, w, limit = 40, rng = Math.random, bonus = null) {
+  let pool = products.map(p => { const s = w ? score(w, p) : null; return {...p, match: w ? Math.round(100 * s) : null, discovery: false, key: (w ? .55 * s : .3 * rng()) + (bonus ? .45 * bonus(p) : 0)}; });
+  pool = w || bonus ? pool.sort((a, b) => b.key - a.key) : shuffle(pool, rng);
   const out = [];
   while (pool.length && out.length < limit) {
     const discovery = !!w && pool.length > 1 && rng() < EXPLORATION;
     let i = 0;
-    if (discovery) i = 1 + Math.floor(rng() * (pool.length - 1));
+    // Une découverte reste dans la meilleure moitié : surprendre, pas décevoir.
+    if (discovery) i = 1 + Math.floor(rng() * (Math.ceil(pool.length / 2) - 1));
     else {
-      const last = out.slice(-3), fresh = pool.slice(0, 60).findIndex(p => !last.some(q =>
-        q.brand && q.brand === p.brand || (!w && (q.source === p.source || q.category === p.category))));
+      const last = out.slice(-4), fresh = pool.slice(0, 120).findIndex(p => !last.some(q =>
+        q.brand && q.brand === p.brand || q === last[last.length - 1] && q.category === p.category && pool.length > 60));
       i = Math.max(0, fresh);
     }
     const [p] = pool.splice(i, 1);

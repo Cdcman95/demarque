@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f5f7">
-<meta name="color-scheme" content="light">
-<meta name="description" content="Les grosses promos mode homme, triées selon tes goûts.">
+<script>document.documentElement.dataset.theme=localStorage.getItem("theme")||"auto"</script>
+<meta name="description" content="Streetwear et créateurs en grosse promo, triés selon tes goûts.">
 <title>Démarque</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-180.png">
@@ -19,11 +19,11 @@
   <div id="pill">
     <a id="logo" href="#decouvrir">Démarque</a>
     <nav aria-label="Principal">
-      <a href="#decouvrir">Découvrir</a><a href="#recap">Récap</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
+      <a href="#decouvrir">Swiper</a><a href="#drops">Drops</a><a href="#explorer">Explorer</a><a href="#marques">Marques</a><a href="#likes">Likes</a><a href="#profil">Profil</a>
     </nav>
     <span id="icons">
       <a href="#explorer" id="searchBtn" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></a>
-      <a href="#likes" id="likesBtn" aria-label="Mes likes"><svg viewBox="0 0 24 24"><path d="M12 20S4 15.2 4 9.4A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.4C20 15.2 12 20 12 20Z"/></svg><b id="likesCount" title="Nouveautés sur tes likes et tes suivis" hidden></b></a>
+      <a href="#likes" id="likesBtn" aria-label="Mes likes"><svg viewBox="0 0 24 24"><path d="M12 20S4 15.2 4 9.4A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.4C20 15.2 12 20 12 20Z"/></svg><b class="count" hidden></b></a>
       <button id="refreshBtn" aria-label="Mettre à jour les articles"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v4h-4"/></svg></button>
     </span>
     <i id="progress"></i>
@@ -31,7 +31,7 @@
 </header>
 
 <main id="decouvrir">
-  <div class="chips" id="filters"></div>
+  <div id="deckBar"><button id="filterBtn" aria-label="Filtres"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><b class="dotOn" hidden></b></button><div class="chips" id="decks" role="tablist" aria-label="Fil"></div></div>
   <div id="deck" aria-live="polite"></div>
   <div id="actions">
     <button class="yes" data-act="like" aria-label="J'aime"><svg viewBox="0 0 24 24"><path d="M12 20S4 15.200 4 9.400A4.400 4.400 0 0 1 12 7a4.400 4.400 0 0 1 8 2.400C20 15.200 12 20 12 20Z"/></svg></button>
@@ -43,18 +43,12 @@
   </div>
 </main>
 
-<main id="top-du-jour" hidden>
-  <h1>Top du jour</h1>
-  <p class="lead">Vingt affaires, pas plus : les prix les plus bas pour leur marque, au plus près de ton style.</p>
-  <div class="grid feature" id="topGrid"></div>
-</main>
-
-<main id="recap" hidden>
+<main id="drops" hidden>
   <h1 id="recapTitle"></h1>
   <p class="lead" id="recapLead"></p>
-  <div id="recapNews"></div>
   <div class="grid feature" id="recapGrid"></div>
-  <p class="lead end">C'est tout pour aujourd'hui.</p>
+  <div id="recapNews"></div>
+  <div id="rails"></div>
   <section class="tile" id="push"></section>
 </main>
 
@@ -62,17 +56,35 @@
   <h1>Explorer</h1>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg>
     <input id="query" type="search" placeholder="Marque, pièce, couleur…" autocomplete="off" aria-label="Rechercher un article"></label>
+  <div class="chips" id="exploreWorlds"></div>
   <div class="chips" id="exploreCats"></div>
+  <div class="chips" id="exploreMore"></div>
   <button class="link" id="follow" hidden></button>
   <div class="listHead"><span id="exploreCount" role="status"></span>
-    <label>Trier par <select id="sort"><option value="gout">Mes goûts</option><option value="remise">Remise</option><option value="prix">Prix croissant</option><option value="neuf">Nouveautés</option></select></label></div>
+    <label>Trier par <select id="sort"><option value="gout">Pour toi</option><option value="affaire">Meilleures affaires</option><option value="remise">Remise</option><option value="prix">Prix croissant</option><option value="neuf">Nouveautés</option></select></label></div>
   <div class="grid endless" id="exploreGrid"></div><div class="more"></div>
 </main>
 
+<main id="marques" hidden>
+  <h1>Marques</h1>
+  <p class="lead">Mets une étoile à celles que tu aimes : elles passent en premier partout.</p>
+  <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg><input id="brandQuery" type="search" placeholder="Stone Island, BAPE, C.P. Company…" autocomplete="off" aria-label="Rechercher une marque"></label>
+  <div class="chips" id="brandWorlds"></div>
+  <div id="brandWall"></div>
+</main>
+
+<main id="duel" hidden>
+  <button class="link back">Retour</button>
+  <h1>Duel</h1>
+  <p class="lead" id="duelLead"></p>
+  <div id="duelBox"></div>
+</main>
+
 <main id="marque" hidden>
+  <button class="link back">Retour</button>
   <h1 id="brandName"></h1>
   <p class="lead" id="brandLead"></p>
-  <button class="link" id="brandHide"></button>
+  <div class="brandActions"><button class="btn" id="brandStar"></button><button class="btn alt" id="brandHide"></button></div>
   <div class="chips" id="brandChips"></div>
   <div class="grid endless" id="brandGrid"></div><div class="more"></div>
 </main>
@@ -80,18 +92,23 @@
 <main id="likes" hidden>
   <h1>Mes likes</h1>
   <p class="lead" id="tastes"></p>
+  <div class="chips" id="likeTabs"></div>
   <section id="news"></section>
   <div class="grid" id="likesGrid"></div>
 </main>
 
-<main id="reglages" hidden>
-  <h1>Réglages</h1>
-  <section class="tile"><h2>Mes tailles</h2><div class="sizes" id="sizes"></div></section>
-  <section class="tile"><h2>Réduction minimum <output id="miniOut"></output></h2><input type="range" id="mini" min="40" max="90" step="5" aria-label="Réduction minimum"></section>
-  <section class="tile"><h2><label for="maxi">Prix maximum</label></h2><input type="number" id="maxi" min="1" inputmode="numeric" placeholder="Sans limite"></section>
-  <section class="tile"><h2>Pièces</h2><div class="sizes" id="cats"></div></section>
+<main id="profil" hidden>
+  <h1>Profil</h1>
+  <section id="styleCard"></section>
   <section class="tile rows">
-    <button data-open="brands">Marques <span id="brandsLabel"></span></button>
+    <button id="openFilters">Tailles et filtres <span id="filtersLabel"></span></button>
+    <a href="#marques">Mes marques préférées <span id="favsLabel"></span></a>
+    <a href="#duel">Affiner mon style en duel <span>10 choix</span></a>
+  </section>
+  <section class="tile" id="autoBox" hidden><h2>Écartées pour toi</h2><p class="note">Refusées souvent, jamais aimées. Touche une marque pour la revoir.</p><div class="sizes" id="autoList"></div></section>
+  <section class="tile"><h2>Apparence</h2><div class="segmented" id="themes" role="group" aria-label="Apparence"><button data-theme-set="auto">Auto</button><button data-theme-set="light">Clair</button><button data-theme-set="dark">Nuit</button></div></section>
+  <section class="tile rows">
+    <button data-open="brands">Marques masquées <span id="brandsLabel"></span></button>
     <button data-open="shops">Boutiques <span id="shopsLabel"></span></button>
     <label class="switchRow">Seulement les boutiques de l'Union européenne <input type="checkbox" class="switch" id="euOnly"></label>
   </section>
@@ -104,8 +121,7 @@
 
 <dialog autofocus id="menu" class="side" aria-label="Menu">
   <button class="close" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-  <nav><a href="#decouvrir">Découvrir</a><a href="#recap">Récap du soir</a><a href="#top-du-jour">Top du jour</a><a href="#explorer">Explorer</a><a href="#likes">Mes likes</a>
-    <button data-open="brands">Marques</button><button data-open="shops">Boutiques</button><a href="#reglages">Réglages</a></nav>
+  <nav><a href="#decouvrir">Swiper</a><a href="#drops">Drops</a><a href="#explorer">Explorer</a><a href="#marques">Marques</a><a href="#likes">Mes likes</a><a href="#duel">Duel</a><a href="#profil">Profil</a></nav>
   <div class="updateBox"><p id="freshness"></p><button class="btn" id="menuRefresh">Mettre à jour maintenant</button></div>
 </dialog>
 
@@ -118,7 +134,31 @@
   <div class="sheetFoot"><button class="link" id="pickerReset"></button><button class="btn" id="pickerDone"></button></div>
 </dialog>
 
+<dialog autofocus id="filters" class="sheet" aria-labelledby="filtersTitle">
+  <div class="sheetHead"><h2 id="filtersTitle">Filtres</h2><button class="close" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <div id="filtersBody">
+    <section><h3>Niveau</h3><div class="segmented" id="levels" role="group" aria-label="Niveau des marques"></div><p class="note" id="levelHelp"></p></section>
+    <section><h3>Mes tailles</h3><div class="sizes" id="sizes"></div></section>
+    <section><h3>Pièces</h3><div class="sizes" id="cats"></div></section>
+    <section><h3>Réduction minimum <output id="miniOut"></output></h3><input type="range" id="mini" min="40" max="90" step="5" aria-label="Réduction minimum"></section>
+    <section><h3>Marques fortes, dès <output id="strongOut"></output></h3><input type="range" id="strong" min="40" max="90" step="5" aria-label="Réduction minimum des marques fortes"><p class="note">Stone Island ou BAPE soldent rarement à −70 %. Elles ont leur propre seuil.</p></section>
+    <section><h3><label for="maxi">Prix maximum</label></h3><input type="number" id="maxi" min="1" inputmode="numeric" placeholder="Sans limite"></section>
+  </div>
+  <div class="sheetFoot"><button class="link" id="filtersReset">Réinitialiser</button><button class="btn" id="filtersDone"></button></div>
+</dialog>
+
+<dialog autofocus id="welcome" class="sheet" aria-labelledby="welcomeTitle"><div id="welcomeBody"></div></dialog>
+<dialog autofocus id="match" aria-labelledby="matchTitle"><div id="matchBody"></div></dialog>
+
 <dialog autofocus id="product" class="sheet" aria-labelledby="productTitle"><div id="productBody"></div></dialog>
+
+<nav id="tabs" aria-label="Onglets">
+  <a href="#decouvrir"><svg viewBox="0 0 24 24"><rect x="7" y="4" width="12" height="16" rx="3"/><path d="M4 7v10"/></svg>Swiper</a>
+  <a href="#drops"><svg viewBox="0 0 24 24"><path d="M12 3c1 4 5 5.500 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.500 1 2 1.700 2.200C11 8.500 10.700 5.500 12 3Z"/></svg>Drops</a>
+  <a href="#explorer"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg>Explorer</a>
+  <a href="#likes"><svg viewBox="0 0 24 24"><path d="M12 20S4 15.200 4 9.400A4.400 4.400 0 0 1 12 7a4.400 4.400 0 0 1 8 2.400C20 15.200 12 20 12 20Z"/></svg><b class="count" hidden></b>Likes</a>
+  <a href="#profil"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.500 20a7.500 7.500 0 0 1 15 0"/></svg>Profil</a>
+</nav>
 
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
