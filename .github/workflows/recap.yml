@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "11,31,51 16-19 * * *"   # plusieurs essais, car GitHub en saute parfois ; un seul envoi par jour
   workflow_dispatch:                  # bouton « Run workflow » : envoi immédiat, pour essayer
+    inputs:
+      auto:
+        description: Réservé au relais (respecte l'heure et un seul envoi par jour)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -27,6 +32,7 @@ jobs:
         working-directory: robot
         env:
           PUSH: ${{ secrets.PUSH }}
+          AUTO: ${{ inputs.auto }}
       - name: Noter l'envoi du jour
         run: |
           git config user.name "github-actions[bot]"

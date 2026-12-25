@@ -1,0 +1,47 @@
+# Réveil de secours. Les tâches planifiées de GitHub partent en retard, ou pas du tout.
+# Ce relais attend une heure (minuteur de l'environnement « relais », sans machine allumée),
+# regarde s'il y a quelque chose à faire, puis passe la main au suivant.
+name: Relais
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 */6 * * *"   # relance la chaîne si elle s'est arrêtée
+
+permissions:
+  actions: write
+
+concurrency:
+  group: relais
+  cancel-in-progress: false   # un seul relais à la fois
+
+jobs:
+  tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: relais
+      deployment: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Prix trop vieux ? Lancer la collecte
+        run: |
+          URL="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/products.json"
+          updated=$(curl -sfL --compressed --max-time 60 "$URL" | grep -oE '"updated":"[^"]+"' | head -1 | cut -d'"' -f4 || true)
+          age=$(( ( $(date +%s) - $(date -d "${updated:-1970-01-01}" +%s) ) / 3600 ))
+          echo "Dernière collecte : ${updated:-inconnue}, il y a $age h"
+          running=$(gh run list --workflow daily.yml --limit 5 --json status --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$age" -ge 9 ] && [ "$running" = 0 ]; then gh workflow run daily.yml; echo "Collecte lancée"; fi
+      - name: Récap du soir
+        run: |
+          hour=$(TZ=Europe/Paris date +%-H)
+          if [ "$hour" -ge 18 ] && [ "$hour" -le 21 ]; then gh workflow run recap.yml -f auto=true; echo "Récap demandé"; fi
+      # Garde-fou : sans une vraie attente, la chaîne s'arrête au lieu de tourner en boucle.
+      - name: Passer la main
+        if: always()
+        run: |
+          created=$(gh run view "$GITHUB_RUN_ID" --json createdAt --jq .createdAt)
+          waited=$(( ( $(date +%s) - $(date -d "$created" +%s) ) / 60 ))
+          echo "Attente : $waited min"
+          if [ "$waited" -ge 45 ]; then gh workflow run relais.yml; else echo "::warning::Minuteur absent de l'environnement « relais » : chaîne arrêtée."; fi
