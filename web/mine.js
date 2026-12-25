@@ -62,13 +62,14 @@ export function buildRecap({catalog, settings, swipes, alerts, marks, model, pre
   const drops = [...swipes.values()].filter(s => liked(s) && !hits.includes(s.id) && byId.has(s.id) && dropped(byId.get(s.id).price, s.product.price)).map(s => s.id);
   const isNew = id => told[id] !== byId.get(id).price;
   const seen = Object.fromEntries(Object.entries(previous?.seen || {}).filter(([, d]) => Date.parse(today) - Date.parse(d) < REST));
-  let ids;
-  if (previous?.date === today) ids = previous.ids.filter(id => byId.has(id));
-  else {
-    const picks = [], brands = new Set(), yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
+  // Dans la journée, la sélection reste la même ; une pièce partie ou que tu ne veux plus voir est remplacée.
+  const ids = previous?.date === today ? previous.ids.filter(id => byId.has(id) && suits(byId.get(id), settings)) : [];
+  if (ids.length < RECAP) {
+    const kept = ids.map(id => byId.get(id)), picks = ids, brands = new Set(kept.map(p => p.brand || p.source)), yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
     const free = catalog.filter(p => !swipes.has(p.id) && !seen[p.id] && suits(p, settings));
     // Les nouveautés et les baisses d'abord, puis le reste. Une pièce par marque, deux par catégorie.
     const value = p => worth(p, {marks, model, settings}), perCat = settings.cats.length === 1 ? RECAP : 2, cats = {};
+    for (const p of kept) cats[p.category] = (cats[p.category] || 0) + 1;
     for (const pool of [free.filter(p => p.drop || p.since >= yesterday), free]) {
       for (const [, p] of pool.map(p => [value(p), p]).sort((a, b) => b[0] - a[0])) {
         if (picks.length === RECAP) break;
@@ -77,7 +78,6 @@ export function buildRecap({catalog, settings, swipes, alerts, marks, model, pre
         brands.add(b); cats[p.category] = (cats[p.category] || 0) + 1; picks.push(p.id);
       }
     }
-    ids = picks;
     for (const id of ids) seen[id] = today;
   }
   return {date: today, ids, hits, drops, seen, news: {hits: hits.filter(isNew), drops: drops.filter(isNew)},

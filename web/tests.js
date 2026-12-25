@@ -128,6 +128,8 @@ export const TESTS = {
     same(buildRecap({...input, settings: DEFAULTS, today}).ids.length, 2, 'deux par catégorie au plus');
     const again = buildRecap({...input, previous: one, today});
     same([again.ids, again.news], [one.ids, {hits: [], drops: []}], 'même récap toute la journée, sans répéter les alertes');
+    const hidden = catalog.find(x => x.id === 'nC').brand, full = buildRecap({...input, settings: {...input.settings, brands: {...DEFAULTS.brands, hidden: [hidden]}}, previous: one, today});
+    same([full.ids.slice(0, 4), full.ids.length], [['nA', 'nD', 'nE', 'nF'], 5], 'une marque masquée est remplacée dans la journée');
     const next = buildRecap({...input, previous: one, today: '2027-01-21'});
     same(next.ids.some(id => one.ids.includes(id)), false, 'rien de déjà proposé le lendemain');
     same(next.ids.slice(0, 2), ['nA2', 'nG'], 'les nouveautés restantes d\'abord');
